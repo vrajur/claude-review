@@ -195,10 +195,7 @@ def waiting_elsewhere(review_dir, session):
             if os.path.exists(p) and has_changes(review_dir, p) and rc.owner_of(p) != session]
 
 
-def transcript_path(session):
-    config = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
-    found = glob.glob(os.path.join(config, "projects", "*", f"{session}.jsonl"))
-    return found[0] if found else None
+transcript_path = rc.transcript_path
 
 
 def entry_time(e):
@@ -257,8 +254,9 @@ def log_history(review_dir, path, annotated, original):
     """Add your marks to feedback.md, once per version of the file."""
     if rc.already_sent(review_dir, path):
         return
-    thread = rc.thread_name(review_dir, rc.session_of(annotated))
-    entry = rc.log_entry(annotated, original or "", os.path.basename(path), thread)
+    owner = rc.session_of(annotated)
+    thread = rc.thread_name(review_dir, owner)
+    entry = rc.log_entry(annotated, original or "", os.path.basename(path), thread, rc.chat_url(owner))
     if entry:
         rc.append_log(review_dir, entry)
     rc.mark_sent(review_dir, path)

@@ -7,6 +7,14 @@ argument-hint: "[file | stamp | words from a history filename]"
 
 I've marked up one of your earlier replies. Respond to my annotations.
 
+0. If I didn't name a file, check for edits I made on my phone first. Run this with the Bash tool from the project root, replacing `<skill base directory>` as below:
+
+   ```
+   python3 "<skill base directory>/../../scripts/review_phone.py" check --session "${CLAUDE_SESSION_ID}"
+   ```
+
+   If it says there's no phone page, go on to step 1. Otherwise do what it says: read the page's saved edits with the ArtifactData tool, then run the `pull` command it gives you. If `pull` prints a `FILE:` line, use that path as the file to diff in step 1 (in place of `$ARGUMENTS`), and mention any other lines it printed.
+
 1. Find what I changed. Run this with the Bash tool from the project root, replacing `<skill base directory>` with the base directory shown above for this skill:
 
    ```

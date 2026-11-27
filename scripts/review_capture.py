@@ -39,17 +39,25 @@ Per-project switches - set with the /review command, stored in
   /review clear         delete the archived replies in history/
   /review status        show the current settings
   /review reset         forget the switches, back to the variables above
+  /review phone on|off  publish each reply as a phone markup page (review_phone.py)
 
 Per-message overrides - put one of these anywhere in your prompt:
   #noopen               don't open latest.md for this reply (still saved)
   #open                 open latest.md for this reply even if opening is off
+  #nophone / #phone     skip / force the phone page for this reply
 
-The hook never blocks Claude and never prints to stdout. Errors go to stderr,
-which shows up only in Claude Code's debug log.
+  REVIEW_CHAT_URL       link format for the conversation in feedback.md and on
+                        the phone page; {id} is the Remote Control session id
+                        (default https://claude.ai/code/{id})
+
+The hook prints nothing and never blocks Claude, except in phone mode: then it
+prints a block decision asking Claude to publish the page, once per reply.
+Errors go to stderr, which shows up only in Claude Code's debug log.
 """
 
 import contextlib
 import datetime
+import glob
 import hashlib
 import json
 import os
@@ -265,10 +273,46 @@ def marks_in(text):
     return found
 
 
-def log_entry(annotated, original, archived_name, thread=None):
+def transcript_path(session):
+    """The session's transcript file, or None."""
+    if not session:
+        return None
+    config = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+    found = glob.glob(os.path.join(config, "projects", "*", f"{session}.jsonl"))
+    return found[0] if found else None
+
+
+def chat_url(session):
+    """claude.ai link to the conversation, if it has one (Remote Control
+    sessions record a bridge session id in the transcript), else None.
+    REVIEW_CHAT_URL sets the link format; {id} is replaced by the id."""
+    path = transcript_path(session)
+    if not path:
+        return None
+    bridge = None
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if '"bridge-session"' not in line:
+                    continue
+                try:
+                    bridge = json.loads(line).get("bridgeSessionId") or bridge
+                except ValueError:
+                    continue
+    except OSError:
+        return None
+    if not bridge:
+        return None
+    # The id is stored as cse_...; claude.ai links use the session_... form.
+    web_id = re.sub(r"^cse_", "session_", bridge)
+    return os.environ.get("REVIEW_CHAT_URL", "https://claude.ai/code/{id}").replace("{id}", web_id)
+
+
+def log_entry(annotated, original, archived_name, thread=None, chat=None):
     """Markdown for feedback.md: the marks you added and your # Feedback notes.
     None if you only made plain edits (the archived copy still has those).
-    thread names the conversation's sessions/ folder, if known."""
+    thread names the conversation's sessions/ folder, if known; chat is a
+    claude.ai link to the conversation, if it has one."""
     body, notes = split_feedback(annotated)
     already = {m for _, m in marks_in(split_feedback(original)[0])}  # markup Claude wrote itself
     added = [(before, m) for before, m in marks_in(body) if m not in already]
@@ -285,6 +329,8 @@ def log_entry(annotated, original, archived_name, thread=None):
     link = f"[annotated copy](history/{archived_name})"
     if thread:
         link += f" · conversation `{thread}`"
+    if chat:
+        link += f" · [open chat]({chat})"
     lines = [f"## {title}\n", link + "\n"]
     for before, m in added:
         lines.append(f"- {m}" + (f" ← …{before}" if before and m.startswith("%%") else ""))
@@ -482,8 +528,9 @@ def archive(review_dir, latest, stamp):
     shutil.copy2(latest, archived)
     mark_sent(review_dir, archived)  # logged below, so /feedback skips it
     annotated = read_text(latest)
+    owner = session_of(original)
     entry = log_entry(annotated, original, os.path.basename(archived),
-                      thread_name(review_dir, session_of(original)))
+                      thread_name(review_dir, owner), chat_url(owner))
     if entry:
         append_log(review_dir, entry)
 
@@ -529,9 +576,17 @@ def main():
     enabled, want_open = settings(review_dir)
     if not enabled:
         return
-
     entries = read_transcript(data.get("transcript_path"))
     prompt, messages = current_turn(entries)
+    words = prompt.lower().split()
+    phone = bool(load_state(review_dir).get("phone", False))
+    if "#nophone" in words:
+        phone = False
+    elif "#phone" in words:
+        phone = True
+    if phone and data.get("stop_hook_active"):
+        return  # the phone-page publish this hook asked for; the reply is already saved
+
     # The transcript may not have the final message written yet when the hook fires.
     final = (data.get("last_assistant_message") or "").strip()
     if final and not (messages and messages[-1].endswith(final)):
@@ -540,10 +595,10 @@ def main():
     if not reply or len(reply) < env_int("REVIEW_MIN_CHARS", 0):
         return
 
+    session_id = data.get("session_id") or "?"
     with locked(review_dir):
-        target = capture(review_dir, data.get("session_id") or "?", prompt, messages)
+        target = capture(review_dir, session_id, prompt, messages)
 
-    words = prompt.lower().split()
     if "#noopen" in words:
         want_open = False
     elif "#open" in words:
@@ -551,6 +606,15 @@ def main():
     argv = open_command(target) if want_open else None
     if argv:
         subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    if phone:
+        import review_phone  # noqa: E402 - only needed in phone mode
+        with locked(review_dir):
+            reason = review_phone.auto_reason(review_dir, session_id)
+        if reason:
+            # Ask Claude for one more step: publishing the page. The hook runs
+            # again after it with stop_hook_active set, and returns early above.
+            print(json.dumps({"decision": "block", "reason": reason}))
 
 
 def capture(review_dir, session_id, prompt, messages):

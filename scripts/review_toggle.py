@@ -4,7 +4,7 @@ review_toggle.py - backs the /review command (claude-review plugin)
 
   review_toggle.py off | on        stop / resume capturing replies in this project
   review_toggle.py noopen | open   stop / resume opening latest.md after each reply
-  review_toggle.py reset           forget both switches (fall back to REVIEW_* env vars)
+  review_toggle.py reset           forget the switches, phone mode included (fall back to REVIEW_* env vars)
   review_toggle.py view            open this conversation's newest reply now
   review_toggle.py clear           delete history/ and the per-conversation folders in sessions/
   review_toggle.py [status]        print the current settings
@@ -62,9 +62,11 @@ def describe(review_dir, session=None):
     source = lambda key: "set by /review" if key in state else "default from settings"
     name = rc.thread_name(review_dir, session) if session else None
     here = f" This conversation: sessions/{name}/latest.md." if name else ""
+    phone = "ON" if state.get("phone") else "OFF"
     return (
         f"Review capture: {'ON' if enabled else 'OFF'} ({source('enabled')}); "
-        f"auto-open: {'ON' if want_open else 'OFF'} ({source('open')}). "
+        f"auto-open: {'ON' if want_open else 'OFF'} ({source('open')}); "
+        f"phone page after each reply: {phone}. "
         f"Folder: {review_dir}.{here}"
     )
 
@@ -124,7 +126,7 @@ def main(argv):
         with rc.locked(review_dir):
             state = load_state(review_dir)
             if os.path.exists(state_path(review_dir)):
-                for key in ("enabled", "open"):
+                for key in ("enabled", "open", "phone"):
                     state.pop(key, None)
                 save_state(review_dir, state)
     elif action in ACTIONS:
