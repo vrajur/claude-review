@@ -1,0 +1,308 @@
+#!/usr/bin/env python3
+"""
+review_phone.py - mark up replies on a phone (claude-review plugin)
+
+Publishes a conversation's newest reply as a private claude.ai page where you
+tap any part to edit it or type a note in place. The page saves your edits;
+/feedback reads them back, writes them into that reply's file in history/ and
+diffs it as usual. The publishing and reading go through Claude's Artifact
+tools, so these commands print instructions for Claude to follow.
+
+  review_phone.py publish --session <id>   render the newest reply to
+                                           sessions/<name>/phone.html and say how to publish it
+  review_phone.py record --session <id> --url <url>
+                                           remember the published page's link
+  review_phone.py check --session <id>     for /feedback: whether this conversation
+                                           has a page, and where to save its edits
+  review_phone.py pull --session <id> --dir <dir>
+                                           write saved edits (ArtifactData JSON
+                                           files under <dir>) into history/
+  review_phone.py on | off                 publish automatically after every reply
+  review_phone.py [status] --session <id>  show the page link and the auto setting
+
+sessions/<name>/phone.json keeps the page link and, for each reply the page
+has shown, the history file it belongs to (keyed by a hash of the reply), so
+edits always land on the reply they were made against.
+"""
+
+import glob
+import hashlib
+import json
+import os
+import shutil
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import review_capture as rc  # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TEMPLATE = os.path.join(HERE, "phone_page.html")
+SELF = os.path.abspath(__file__)
+KEEP_PAGES = 50  # replies remembered in phone.json
+
+
+def base_of(text):
+    return hashlib.sha256(text.replace("\r\n", "\n").encode("utf-8")).hexdigest()[:16]
+
+
+def thread_path(review_dir, session):
+    name = rc.thread_name(review_dir, session) if session else None
+    return os.path.join(review_dir, "sessions", name) if name else None
+
+
+def phone_file(tdir):
+    return os.path.join(tdir, "phone.json")
+
+
+def load_phone(tdir):
+    try:
+        with open(phone_file(tdir), encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_phone(tdir, d):
+    rc.write_text(phone_file(tdir), json.dumps(d, indent=2) + "\n")
+
+
+def auto_on(review_dir):
+    return bool(rc.load_state(review_dir).get("phone", False))
+
+
+def render(review_dir, session):
+    """Write sessions/<name>/phone.html for the conversation's newest reply.
+    Returns (html path, phone.json dict) or raises ValueError."""
+    tdir = thread_path(review_dir, session)
+    orig = os.path.join(tdir, ".latest.orig.md") if tdir else None
+    if not orig or not os.path.exists(orig):
+        raise ValueError("no reply captured for this conversation yet")
+    text = rc.read_text(orig)
+    stamp = rc.STAMP_LINE.search(text)
+    stamp = stamp.group(1) if stamp else None
+    history = rc.find_history(os.path.join(review_dir, "history"), stamp) if stamp else None
+    base = base_of(text)
+    when = next((l[len("# Claude's reply · "):] for l in text.splitlines()
+                 if l.startswith("# Claude's reply · ")), "")
+    data = {"base": base, "when": when, "thread": os.path.basename(tdir),
+            "chat": rc.chat_url(session) or "", "text": text}
+    blob = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
+    page = rc.read_text(TEMPLATE).replace("__REPLY_DATA__", blob)
+    html = os.path.join(tdir, "phone.html")
+    rc.write_text(html, page)
+
+    phone = load_phone(tdir)
+    pages = phone.setdefault("pages", {})
+    pages.pop(base, None)
+    pages[base] = {"history": history, "stamp": stamp}
+    while len(pages) > KEEP_PAGES:
+        pages.pop(next(iter(pages)))
+    phone["current"] = base
+    save_phone(tdir, phone)
+    return html, phone
+
+
+def publish_steps(html, phone, session):
+    """What Claude does to put the page online."""
+    url = phone.get("url")
+    record = f'python3 "{SELF}" record --session "{session}" --url "<the published link>"'
+    if url:
+        how = (f"Publish {html} with the Artifact tool. If this conversation hasn't published "
+               f"that file yet, also pass url {url} (read it first if the tool asks you to). "
+               f"Leave out icon and capabilities so it keeps them.")
+    else:
+        how = (f'Publish {html} with the Artifact tool, icon "pencil", capabilities {{"db": {{}}}} '
+               f'and description "Phone markup for this conversation\'s newest reply". '
+               f"Then run: {record}")
+    return how
+
+
+def cmd_publish(review_dir, session):
+    try:
+        html, phone = render(review_dir, session)
+    except ValueError as e:
+        print(f"Nothing to publish: {e}.")
+        return 1
+    print(publish_steps(html, phone, session))
+    print("Then reply with the page link in one short line and nothing else.")
+    return 0
+
+
+def auto_reason(review_dir, session):
+    """Text for the Stop hook's block decision, or None."""
+    try:
+        html, phone = render(review_dir, session)
+    except ValueError:
+        return None
+    return ("claude-review phone mode: put your reply on the phone page. "
+            + publish_steps(html, phone, session)
+            + " Then end your turn with only the page link, no other text.")
+
+
+def cmd_record(review_dir, session, url):
+    tdir = thread_path(review_dir, session)
+    if not tdir or not url.startswith("https://"):
+        print("Couldn't record the link (no conversation folder, or the link isn't https).")
+        return 1
+    with rc.locked(review_dir):
+        phone = load_phone(tdir)
+        phone["url"] = url
+        save_phone(tdir, phone)
+    print(f"Phone page: {url}")
+    return 0
+
+
+def pull_dir(tdir):
+    return os.path.join(tdir, ".phone-pull")
+
+
+def cmd_check(review_dir, session):
+    tdir = thread_path(review_dir, session)
+    url = load_phone(tdir).get("url") if tdir else None
+    if not url:
+        print("No phone page for this conversation.")
+        return 0
+    d = pull_dir(tdir)
+    shutil.rmtree(d, ignore_errors=True)
+    print(f"Phone page: {url}")
+    print(f'Read its saved edits with the ArtifactData tool: action "list", url {url}, '
+          f'collection "edits", out_dir {d}. Then run: '
+          f'python3 "{SELF}" pull --session "{session}" --dir "{d}"')
+    return 0
+
+
+def read_docs(d):
+    docs = []
+    for p in glob.glob(os.path.join(d, "edits", "*.json")):
+        try:
+            with open(p, encoding="utf-8") as f:
+                body = json.load(f)
+        except (OSError, ValueError):
+            continue
+        body = body.get("data", body) if isinstance(body, dict) else {}
+        if isinstance(body.get("text"), str) and body.get("base"):
+            docs.append(body)
+    return sorted(docs, key=lambda b: str(b.get("updatedAt", "")))
+
+
+def target_for(review_dir, tdir, page):
+    """The file the edits belong in: the reply's history file, else this
+    conversation's latest.md if it still shows that reply."""
+    if page.get("history"):
+        p = os.path.join(review_dir, "history", page["history"])
+        if os.path.exists(p):
+            return p
+    latest = os.path.join(tdir, "latest.md")
+    orig = rc.orig_of(latest)
+    stamp = page.get("stamp")
+    if stamp and os.path.exists(orig) and f"| {stamp} -->" in rc.read_text(orig):
+        return latest
+    return None
+
+
+def cmd_pull(review_dir, session, d):
+    tdir = thread_path(review_dir, session)
+    if not tdir:
+        print("No conversation folder; nothing pulled.")
+        return 0
+    with rc.locked(review_dir):
+        phone = load_phone(tdir)
+        pages, pulled = phone.get("pages", {}), phone.setdefault("pulled", {})
+        written, notes = [], []
+        for doc in read_docs(d):
+            base, text = doc["base"], doc["text"]
+            digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+            if pulled.get(base) == digest:
+                continue  # already sent with an earlier /feedback
+            page = pages.get(base)
+            target = target_for(review_dir, tdir, page) if page else None
+            if not target:
+                notes.append(f"Edits for a reply that's no longer on file ({base}) were skipped.")
+                continue
+            current = rc.read_text(target).replace("\r\n", "\n")
+            ours = hashlib.sha256(current.encode("utf-8")).hexdigest() == pulled.get(base)
+            if current != text and base_of(current) != base and not ours:
+                # Also marked up on this computer: keep both, side by side.
+                stem = page.get("history", "")[:-3] or page.get("stamp") or base
+                target = os.path.join(review_dir, "history", f"{stem}-phone.md")
+                notes.append(f"{os.path.basename(target)}: the reply was also edited on this computer, "
+                             f"so the phone edits went to a separate file.")
+            if not os.path.exists(target) or rc.read_text(target).replace("\r\n", "\n") != text:
+                rc.write_text(target, text)
+            pulled[base] = digest
+            written.append(target)
+        save_phone(tdir, phone)
+    shutil.rmtree(d, ignore_errors=True)
+    for n in notes:
+        print(n)
+    if not written:
+        print("No new phone edits.")
+        return 0
+    for p in written[:-1]:
+        print(f"Also has phone edits (name it to /feedback to send it): {p}")
+    print(f"FILE: {written[-1]}")
+    return 0
+
+
+def cmd_toggle(review_dir, on):
+    with rc.locked(review_dir):
+        state = rc.load_state(review_dir)
+        state["phone"] = on
+        rc.save_state(review_dir, state)
+    return describe(review_dir, None)
+
+
+def describe(review_dir, session):
+    tdir = thread_path(review_dir, session)
+    url = load_phone(tdir).get("url") if tdir else None
+    auto = "ON" if auto_on(review_dir) else "OFF"
+    page = f"this conversation's page: {url}" if url else "no page for this conversation yet (/review phone makes one)"
+    print(f"Phone auto-publish: {auto}; {page}.")
+    return 0
+
+
+def parse(argv):
+    rest, opts = list(argv), {"--session": "", "--url": "", "--dir": ""}
+    words = []
+    while rest:
+        a = rest.pop(0)
+        if a in opts:
+            opts[a] = rest.pop(0).strip("\"'") if rest else ""
+        else:
+            words.append(a.lower())
+    s = opts["--session"]
+    if not s or "$" in s or "{" in s:
+        s = None
+    return (words[0] if words else "publish"), s, opts["--url"], opts["--dir"]
+
+
+def main(argv):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except AttributeError:
+        pass
+    action, session, url, d = parse(argv)
+    review_dir = rc.get_review_dir()
+    if action in ("on", "off"):
+        return cmd_toggle(review_dir, action == "on")
+    if action == "status":
+        return describe(review_dir, session)
+    if not session:
+        print("This needs the conversation's session id (--session).")
+        return 1
+    if action == "publish":
+        with rc.locked(review_dir):
+            return cmd_publish(review_dir, session)
+    if action == "record":
+        return cmd_record(review_dir, session, url)
+    if action == "check":
+        return cmd_check(review_dir, session)
+    if action == "pull":
+        return cmd_pull(review_dir, session, d)
+    print(f"Unknown option '{action}'. Use: publish, on, off, status.")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

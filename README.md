@@ -21,6 +21,19 @@ When the next reply replaces `latest.md`, your annotated copy is archived in
 to `.claude/review/feedback.md`, so you can look back over everything in one
 place.
 
+## Several conversations at once
+
+Each conversation also keeps its newest reply in its own folder, named after
+the date and its first prompt:
+`sessions/1116-refactor-the-auth-flow/latest.md`. With two conversations
+running, mark up each one's own file. `/feedback` in a conversation looks at
+its own file first, so the two never pick up each other's notes.
+
+`latest.md` still shows the newest reply from any conversation. If you mark it
+up, it waits for you: replies from other conversations go only to their own
+folders until you run `/feedback` in the conversation it belongs to.
+`/review status` shows the current conversation's folder.
+
 ## Mark up an older reply
 
 Every reply is also saved in `history/`, named after the time and the first
@@ -28,7 +41,7 @@ few words of your prompt, e.g. `20261116-101204-can-we-start-by-brainstorming.md
 To respond to an older reply, find it (in VS Code: Ctrl+P, then `hist brainstorm`),
 mark it up in place, and run `/feedback`. There's nothing to copy:
 `/feedback` uses the file you have open, then `latest.md` if you changed it, then
-the most recently edited history file. You can also name the file:
+the most recently edited history file (this conversation's first). You can also name the file:
 `/feedback brainstorm`, `/feedback 101204` or a full path.
 
 `/feedback` rebuilds the untouched original from the session transcript, so it
@@ -38,6 +51,32 @@ sees plain edits as well as markup. Claude Code deletes transcripts after
 
 All three markup styles render natively in Obsidian (`%%…%%` is Obsidian's comment syntax:
 visible while editing, hidden in reading view).
+
+## Mark up on your phone
+
+When you're driving a session from the Claude app with Remote Control,
+`/review phone` puts this conversation's newest reply on a private claude.ai
+page. Tap any part to edit it or type your thoughts in place; **Highlight**,
+**Note** and **Cut** wrap the selection in the usual markup, and words you add
+show in green. Edits save as you type. Then send `/feedback` as usual: it reads
+the page's saved edits, writes them into that reply's file in `history/` and
+diffs it like any other markup. Your notes end up in the same place as ones
+made in VS Code, so you can start on the phone and finish at your desk.
+
+Each conversation keeps one page link (in `sessions/<name>/phone.json`), and
+edits are saved per reply, so publishing a newer reply doesn't lose notes you
+made on an older one. If you also marked up the same reply on your computer,
+the phone edits go to a separate `history/<name>-phone.md` instead of
+overwriting yours.
+
+`/review phone on` publishes the page after every reply, so there's nothing to
+type. That costs one short extra step per reply, in which Claude publishes the
+page and answers with its link. `/review phone off` stops it; `#nophone` or
+`#phone` in a prompt skips or forces it for that reply.
+
+`feedback.md` entries, and the phone page, link back to the conversation when
+it's a Remote Control session. Set `REVIEW_CHAT_URL` if that link's format
+ever changes (`{id}` stands for the session id).
 
 ## Install
 
@@ -71,6 +110,7 @@ Optional, in the `env` block of `~/.claude/settings.json`:
 | `REVIEW_KEEP_HISTORY` | `1` | archive every reply in `history/` |
 | `REVIEW_INCLUDE_PROMPT` | `1` | quote your prompt at the top |
 | `REVIEW_DISABLE` | `0` | `1` turns the hook off |
+| `REVIEW_CHAT_URL` | `https://claude.ai/code/{id}` | link to a Remote Control conversation, used in `feedback.md` and on the phone page |
 
 ## Switch it on and off
 
@@ -81,10 +121,12 @@ Optional, in the `env` block of `~/.claude/settings.json`:
 |---|---|
 | `/review off` / `/review on` | stop / resume capturing replies |
 | `/review noopen` / `/review open` | stop / resume opening `latest.md` after each reply |
-| `/review view` | open `latest.md` now |
-| `/review clear` | delete the archived replies in `history/` |
-| `/review status` | show the current settings and where they come from |
+| `/review view` | open this conversation's newest reply now |
+| `/review clear` | delete the archived replies in `history/` and the `sessions/` folders |
+| `/review status` | show the current settings, where they come from, and this conversation's folder |
 | `/review reset` | forget the switches, back to the `REVIEW_*` variables |
+| `/review phone` | put this conversation's newest reply on a page to mark up on your phone |
+| `/review phone on` / `/review phone off` | publish that page after every reply, or stop |
 
 Per message: put `#noopen` in your prompt to skip opening for that reply, or
 `#open` to force it. These win over everything else.

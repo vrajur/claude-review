@@ -1,0 +1,444 @@
+<title>Reply Markup</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: one narrow reading column; tap a block to edit it in place, blue-pencil marks show what changed */
+:root {
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --fg: #1c2230;
+  --muted: #5d6677;
+  --line: #dde1e8;
+  --pencil: #2463c9;
+  --pencil-soft: #e4edfb;
+  --mark: #fff1a8;
+  --cut: #b4413a;
+  --note: #6b4fc2;
+  --added: #18794e;
+  --font-body: "IBM Plex Sans", -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12151b; --surface: #1a1e26; --fg: #e3e7ee; --muted: #9aa3b2; --line: #2c323d;
+    --pencil: #7aa7f0; --pencil-soft: #1d2a40; --mark: #5a4d12; --cut: #e57d74; --note: #b39cf2; --added: #5fd39a;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #12151b; --surface: #1a1e26; --fg: #e3e7ee; --muted: #9aa3b2; --line: #2c323d;
+  --pencil: #7aa7f0; --pencil-soft: #1d2a40; --mark: #5a4d12; --cut: #e57d74; --note: #b39cf2; --added: #5fd39a;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font: 16px/1.55 var(--font-body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 0 96px;
+}
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--bg); }
+.wrap { max-width: 42rem; margin: 0 auto; }
+header.bar {
+  position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5;
+  background: var(--bg); border-bottom: 1px solid var(--line);
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding-block: 12px;
+}
+header.bar h1 { font-size: 1rem; font-weight: 600; margin: 0; flex: 1 1 auto; min-width: 0; text-wrap: balance; }
+header.bar h1 span { color: var(--muted); font-weight: 400; }
+a.chat { color: var(--pencil); font-size: 0.875rem; font-weight: 500; text-decoration: none; padding: 6px 2px; }
+a.chat:focus-visible { outline: 2px solid var(--pencil); outline-offset: 2px; border-radius: 4px; }
+.status {
+  font: 500 0.75rem/1 var(--font-mono); letter-spacing: 0.02em;
+  padding: 6px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.status.saving { color: var(--pencil); border-color: var(--pencil); }
+.status.saved { color: var(--pencil); background: var(--pencil-soft); border-color: transparent; }
+.status.error { color: var(--cut); border-color: var(--cut); }
+.hint { color: var(--muted); font-size: 0.875rem; margin: 14px 0 8px; }
+.hint code { font-family: var(--font-mono); font-size: 0.85em; }
+#doc { display: flex; flex-direction: column; gap: 2px; }
+.block {
+  position: relative; padding: 8px 12px; margin: 0 -12px; border-radius: 6px;
+  border-left: 3px solid transparent; cursor: text; min-width: 0;
+}
+.block:hover { background: var(--surface); }
+.block:focus-visible { outline: 2px solid var(--pencil); outline-offset: 1px; }
+.block.edited { border-left-color: var(--pencil); background: var(--pencil-soft); }
+.block.added { border-left-style: dashed; }
+.block.prompt { color: var(--muted); font-size: 0.9375rem; }
+.block > :first-child { margin-top: 0; }
+.block > :last-child { margin-bottom: 0; }
+.block h2, .block h3, .block h4 { line-height: 1.3; text-wrap: balance; margin: 0.4em 0 0.3em; }
+.block h2 { font-size: 1.25rem; font-weight: 600; }
+.block h3 { font-size: 1.0625rem; font-weight: 600; }
+.block h4 { font-size: 1rem; font-weight: 600; }
+.block p { margin: 0.3em 0; }
+.block ul, .block ol { margin: 0.3em 0; padding-left: 1.3em; }
+.block li { margin: 0.2em 0; }
+.block li.l1 { margin-left: 1.2em; } .block li.l2 { margin-left: 2.4em; }
+.block blockquote { margin: 0.3em 0; padding-left: 12px; border-left: 2px solid var(--line); color: var(--muted); }
+.block hr { border: 0; border-top: 1px solid var(--line); margin: 0.6em 0; }
+.block code { font-family: var(--font-mono); font-size: 0.85em; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; overflow-wrap: anywhere; }
+.block pre { margin: 0.3em 0; overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; }
+.block pre code { border: 0; padding: 0; background: none; overflow-wrap: normal; }
+.tablewrap { overflow-x: auto; margin: 0.3em 0; }
+.block table { border-collapse: collapse; font-size: 0.875rem; }
+.block th, .block td { border: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
+.block th { font-weight: 600; background: var(--surface); }
+.block mark { background: var(--mark); color: inherit; padding: 0 2px; border-radius: 2px; }
+.block del { color: var(--cut); }
+.block .note { color: var(--note); font-style: italic; }
+.block .note::before { content: "✎ "; font-style: normal; }
+.block a { color: var(--pencil); }
+.block ins.new { color: var(--added); text-decoration: none; font-weight: 500; }
+.empty-note { color: var(--muted); font-style: italic; }
+.editor { display: flex; flex-direction: column; gap: 8px; }
+.editor textarea {
+  width: 100%; min-height: 5.5em; resize: vertical;
+  font: 15px/1.5 var(--font-mono); color: var(--fg); background: var(--surface);
+  border: 1.5px solid var(--pencil); border-radius: 6px; padding: 10px;
+}
+.editor textarea:focus { outline: none; box-shadow: 0 0 0 3px var(--pencil-soft); }
+.tools { display: flex; flex-wrap: wrap; gap: 6px; }
+button {
+  font: 500 0.8125rem/1 var(--font-body); color: var(--fg); background: var(--surface);
+  border: 1px solid var(--line); border-radius: 6px; padding: 9px 12px; cursor: pointer; min-height: 36px;
+}
+button:focus-visible { outline: 2px solid var(--pencil); outline-offset: 2px; }
+button.primary { background: var(--pencil); border-color: var(--pencil); color: var(--surface); }
+button.ghost { background: transparent; }
+button .glyph { font-family: var(--font-mono); }
+.tools .spacer { flex: 1 1 auto; }
+.add-overall { margin: 4px 0 0; }
+footer.end { margin-top: 28px; padding-top: 14px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 10px; align-items: center; color: var(--muted); font-size: 0.875rem; }
+footer.end .confirm { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+@media (prefers-reduced-motion: no-preference) { .block { transition: background-color 120ms; } }
+</style>
+
+<div class="wrap">
+  <header class="bar">
+    <h1>Mark up reply <span id="when"></span></h1>
+    <a class="chat" id="chat" target="_blank" rel="noopener" hidden>Open chat</a>
+    <span class="status" id="status" role="status">Connecting…</span>
+  </header>
+  <p class="hint"><span id="thread"></span>Tap any part to edit it or type your thoughts in place. Edits save as you go. When you're done, send <code>/feedback</code> in the conversation.</p>
+  <div id="doc"></div>
+  <footer class="end">
+    <span id="count">No changes yet</span>
+    <span class="confirm" id="resetArea"><button class="ghost" id="reset" type="button">Discard my edits</button></span>
+  </footer>
+</div>
+
+<script type="application/json" id="reply">__REPLY_DATA__</script>
+<script>
+(function () {
+  const DATA = JSON.parse(document.getElementById("reply").textContent);
+  const ORIGINAL = DATA.text;
+  const docEl = document.getElementById("doc");
+  const statusEl = document.getElementById("status");
+  const countEl = document.getElementById("count");
+  document.getElementById("when").textContent = DATA.when ? "· " + DATA.when : "";
+  if (DATA.thread) document.getElementById("thread").textContent = "Conversation " + DATA.thread + ". ";
+  if (/^https:\/\//.test(DATA.chat || "")) {
+    const chat = document.getElementById("chat");
+    chat.href = DATA.chat; chat.hidden = false;
+  }
+
+  // ---------- markdown blocks ----------
+  function fenceCount(s) { return (s.match(/^\s*```/gm) || []).length; }
+  function splitBlocks(text) {
+    const raw = text.split("\n\n"), out = [];
+    for (let i = 0; i < raw.length; i++) {
+      let b = raw[i];
+      while (fenceCount(b) % 2 === 1 && i + 1 < raw.length) b += "\n\n" + raw[++i];
+      out.push(b);
+    }
+    return out;
+  }
+  const origBlocks = splitBlocks(ORIGINAL);
+  const origSet = new Set(origBlocks);
+  const isMeta = (t) => /^\s*<!--[\s\S]*-->\s*$/.test(t);
+
+  let blocks = [];      // [{id, text}]
+  let nextId = 1;
+  let editingId = null;
+  function load(text) { blocks = splitBlocks(text).map((t) => ({ id: nextId++, text: t })); }
+  function serialize() { return blocks.map((b) => b.text).join("\n\n"); }
+
+  // ---------- rendering (everything escaped first) ----------
+  const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+  const esc = (s) => s.replace(/[&<>"']/g, (c) => ESC[c]);
+  function inline(raw) {
+    return esc(raw).split(/(`[^`]+`)/).map((part) => {
+      if (/^`[^`]+`$/.test(part)) return "<code>" + part.slice(1, -1) + "</code>";
+      return part
+        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+        .replace(/(^|[^*\w])\*([^*\s][^*]*?)\*(?!\w)/g, "$1<em>$2</em>")
+        .replace(/==([^=]+)==/g, "<mark>$1</mark>")
+        .replace(/~~([^~]+)~~/g, "<del>$1</del>")
+        .replace(/%%([^%]+)%%/g, '<span class="note">$1</span>')
+        .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, t, u) =>
+          /^https:\/\//.test(u) ? '<a href="' + u + '" target="_blank" rel="noopener">' + t + "</a>" : "<span>" + t + "</span>");
+    }).join("");
+  }
+  const LIST = /^(\s*)([-*]|\d+\.)\s+(.*)$/;
+  function renderBlock(t) {
+    if (/^\s*```/.test(t)) {
+      const inner = t.replace(/^\s*```[^\n]*\n?/, "").replace(/\n?\s*```\s*$/, "");
+      return "<pre><code>" + esc(inner) + "</code></pre>";
+    }
+    const lines = t.split("\n"), out = [];
+    let i = 0;
+    const starts = (l) => /^(#{1,6})\s/.test(l) || /^\s*\|/.test(l) || LIST.test(l) || /^>\s?/.test(l) || /^-{3,}\s*$/.test(l) || /^\s*<!--.*-->\s*$/.test(l);
+    while (i < lines.length) {
+      const l = lines[i];
+      let m;
+      if ((m = l.match(/^(#{1,6})\s+(.*)$/))) {
+        const n = Math.min(m[1].length + 1, 4);
+        out.push("<h" + n + ">" + inline(m[2]) + "</h" + n + ">"); i++; continue;
+      }
+      if (/^\s*<!--.*-->\s*$/.test(l)) { i++; continue; }
+      if (/^-{3,}\s*$/.test(l)) { out.push("<hr>"); i++; continue; }
+      if (/^\s*\|/.test(l)) {
+        const rows = [];
+        while (i < lines.length && /^\s*\|/.test(lines[i])) rows.push(lines[i++]);
+        const cells = (r) => r.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+        let html = '<div class="tablewrap"><table>', head = true;
+        rows.forEach((r) => {
+          if (/^\s*\|?[\s:|-]+\|?\s*$/.test(r) && r.includes("-")) { head = false; return; }
+          const tag = head ? "th" : "td";
+          html += "<tr>" + cells(r).map((c) => "<" + tag + ">" + inline(c) + "</" + tag + ">").join("") + "</tr>";
+        });
+        out.push(html + "</table></div>"); continue;
+      }
+      if (LIST.test(l)) {
+        const ordered = /\d/.test(l.match(LIST)[2]);
+        let html = ordered ? "<ol>" : "<ul>";
+        while (i < lines.length && (LIST.test(lines[i]) || (/^\s+\S/.test(lines[i]) && !LIST.test(lines[i])))) {
+          const mm = lines[i].match(LIST);
+          if (mm) {
+            const lvl = Math.min(Math.floor(mm[1].length / 2), 2);
+            let body = mm[3]; i++;
+            while (i < lines.length && /^\s+\S/.test(lines[i]) && !LIST.test(lines[i])) body += " " + lines[i++].trim();
+            html += '<li class="l' + lvl + '">' + inline(body) + "</li>";
+          } else i++;
+        }
+        out.push(html + (ordered ? "</ol>" : "</ul>")); continue;
+      }
+      if (/^>\s?/.test(l)) {
+        const q = [];
+        while (i < lines.length && /^>\s?/.test(lines[i])) q.push(lines[i++].replace(/^>\s?/, ""));
+        out.push("<blockquote>" + inline(q.join(" ")) + "</blockquote>"); continue;
+      }
+      const p = [l]; i++;
+      while (i < lines.length && lines[i].trim() && !starts(lines[i])) p.push(lines[i++]);
+      out.push("<p>" + inline(p.join(" ")) + "</p>");
+    }
+    return out.join("");
+  }
+
+  // ---------- added-text coloring: word diff of each changed part against the original ----------
+  const OPEN = "", CLOSE = "";
+  const toks = (s) => s.split(/(\s+)/).filter((x) => x !== "");
+  function markTok(t) {
+    if (/^\s+$/.test(t) || /^([#>*\-|`=~%]+|\d+\.)$/.test(t)) return t;
+    const m = t.match(/^([#>*_~=%`\[(]*)(.*?)([*_~=%`\])\.,:;!?]*)$/);
+    return m && m[2] ? m[1] + OPEN + m[2] + CLOSE + m[3] : OPEN + t + CLOSE;
+  }
+  function lcsTable(A, B) {
+    const n = A.length, m = B.length, w = m + 1, dp = new Uint32Array((n + 1) * w);
+    for (let i = n - 1; i >= 0; i--)
+      for (let j = m - 1; j >= 0; j--)
+        dp[i * w + j] = A[i] === B[j] ? dp[(i + 1) * w + j + 1] + 1 : Math.max(dp[(i + 1) * w + j], dp[i * w + j + 1]);
+    return dp;
+  }
+  function wordDiff(a, b) {
+    const A = toks(a), B = toks(b);
+    if (A.length * B.length > 400000) return b;
+    const dp = lcsTable(A, B), w = B.length + 1, out = [];
+    let i = 0, j = 0;
+    while (j < B.length) {
+      if (i < A.length && A[i] === B[j]) { out.push(B[j]); i++; j++; }
+      else if (i < A.length && dp[(i + 1) * w + j] >= dp[i * w + j + 1]) i++;
+      else out.push(markTok(B[j++]));
+    }
+    return out.join("");
+  }
+  // For each current block: null if unchanged, else its text with added words wrapped in OPEN/CLOSE.
+  function annotate() {
+    const A = origBlocks, B = blocks.map((b) => b.text), dp = lcsTable(A, B), w = B.length + 1;
+    const res = new Array(B.length).fill(null);
+    let i = 0, j = 0, gapA = [], gapB = [];
+    const flush = () => { gapB.forEach((bj, k) => { res[bj] = wordDiff(k < gapA.length ? A[gapA[k]] : "", B[bj]); }); gapA = []; gapB = []; };
+    while (i < A.length || j < B.length) {
+      if (i < A.length && j < B.length && A[i] === B[j]) { flush(); i++; j++; }
+      else if (j >= B.length || (i < A.length && dp[(i + 1) * w + j] >= dp[i * w + j + 1])) gapA.push(i++);
+      else gapB.push(j++);
+    }
+    flush();
+    return res;
+  }
+  const paint = (html) => html.split(OPEN).join('<ins class="new">').split(CLOSE).join("</ins>");
+
+  let inPrompt = false;
+  function render() {
+    docEl.textContent = "";
+    inPrompt = false;
+    let changed = 0;
+    const ann = annotate();
+    blocks.forEach((b, idx) => {
+      if (/^# Your prompt/.test(b.text)) inPrompt = true;
+      if (/^---\s*$/.test(b.text.trim()) && inPrompt) inPrompt = false;
+      if (isMeta(b.text) && b.id !== editingId) return;
+      const el = document.createElement("div");
+      el.className = "block";
+      if (inPrompt) el.classList.add("prompt");
+      const edited = !origSet.has(b.text);
+      if (edited) { el.classList.add("edited"); changed++; }
+      if (b.added) el.classList.add("added");
+      if (b.id === editingId) { el.appendChild(editor(b)); docEl.appendChild(el); return; }
+      el.tabIndex = 0;
+      el.setAttribute("role", "button");
+      el.setAttribute("aria-label", "Edit this part");
+      el.innerHTML = b.text.trim() ? paint(renderBlock(ann[idx] !== null ? ann[idx] : b.text)) : '<p class="empty-note">Empty note</p>';
+      el.addEventListener("click", (e) => { if (e.target.closest("a")) return; startEdit(b.id); });
+      el.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); startEdit(b.id); } });
+      docEl.appendChild(el);
+      if (/^# Feedback\s*$/.test(b.text.trim())) {
+        const add = document.createElement("button");
+        add.type = "button"; add.className = "add-overall"; add.textContent = "+ Add a note on the whole reply";
+        add.addEventListener("click", () => { let j = idx + 1; while (j < blocks.length && isMeta(blocks[j].text)) j++; insertAt(j); });
+        docEl.appendChild(add);
+      }
+    });
+    countEl.textContent = changed ? changed + (changed === 1 ? " part changed" : " parts changed") : "No changes yet";
+  }
+
+  function editor(b) {
+    const wrap = document.createElement("div");
+    wrap.className = "editor";
+    const ta = document.createElement("textarea");
+    ta.id = "edit-" + b.id;
+    ta.value = b.text;
+    ta.setAttribute("aria-label", "Edit text");
+    const fit = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight + 4, window.innerHeight * 0.6) + "px"; };
+    ta.addEventListener("input", () => { b.text = ta.value; fit(); scheduleSave(); });
+    const tools = document.createElement("div");
+    tools.className = "tools";
+    const btn = (label, cls, fn, title) => {
+      const x = document.createElement("button");
+      x.type = "button"; x.className = cls || ""; x.innerHTML = label; if (title) x.title = title;
+      x.addEventListener("pointerdown", (e) => e.preventDefault()); // keep the selection
+      x.addEventListener("click", fn);
+      tools.appendChild(x); return x;
+    };
+    const wrapSel = (l, r) => () => {
+      const s = ta.selectionStart, e = ta.selectionEnd, v = ta.value;
+      const mid = v.slice(s, e) || (l === "%%" ? " " : "");
+      ta.value = v.slice(0, s) + l + mid + r + v.slice(e);
+      const caret = s + l.length + mid.length;
+      ta.focus(); ta.setSelectionRange(l === "%%" && s === e ? s + l.length + 1 : caret, l === "%%" && s === e ? s + l.length + 1 : caret);
+      b.text = ta.value; fit(); scheduleSave();
+    };
+    btn("Done", "primary", () => finishEdit());
+    btn('<span class="glyph">==</span> Highlight', "", wrapSel("==", "=="), "Highlight the selection");
+    btn('<span class="glyph">%%</span> Note', "", wrapSel("%%", "%%"), "Insert a note here");
+    btn('<span class="glyph">~~</span> Cut', "", wrapSel("~~", "~~"), "Mark the selection as cut");
+    const sp = document.createElement("span"); sp.className = "spacer"; tools.appendChild(sp);
+    btn("+ Note below", "ghost", () => { const i = blocks.findIndex((x) => x.id === b.id); finishEdit(true); insertAt(i + 1); });
+    const orig = b.orig;
+    if (!b.added && !origSet.has(b.text) && orig !== undefined) {
+      btn("Undo changes", "ghost", () => { b.text = orig; finishEdit(); scheduleSave(); });
+    }
+    wrap.appendChild(ta); wrap.appendChild(tools);
+    requestAnimationFrame(() => { fit(); ta.focus({ preventScroll: true }); });
+    return wrap;
+  }
+
+  function startEdit(id) {
+    if (editingId !== null) cleanEditing();
+    const b = blocks.find((x) => x.id === id);
+    if (b && b.orig === undefined) b.orig = origSet.has(b.text) ? b.text : undefined;
+    editingId = id; render();
+    const ta = document.getElementById("edit-" + id);
+    if (ta) ta.closest(".block").scrollIntoView({ block: "nearest" });
+  }
+  function cleanEditing() {
+    const i = blocks.findIndex((x) => x.id === editingId);
+    if (i >= 0 && !blocks[i].text.trim()) { blocks.splice(i, 1); scheduleSave(); }
+  }
+  function finishEdit(noRender) { cleanEditing(); editingId = null; if (!noRender) render(); }
+  function insertAt(i) {
+    const b = { id: nextId++, text: "", added: true };
+    blocks.splice(i, 0, b); editingId = b.id; render();
+  }
+
+  // ---------- saving ----------
+  let db = null, ref = null, timer = null, writing = false, dirty = false, lastSaved = null;
+  function setStatus(text, cls) { statusEl.textContent = text; statusEl.className = "status" + (cls ? " " + cls : ""); }
+  function scheduleSave() {
+    if (!ref) return;
+    setStatus("Saving…", "saving");
+    clearTimeout(timer); timer = setTimeout(save, 700);
+  }
+  async function save() {
+    if (writing) { dirty = true; return; }
+    writing = true; dirty = false;
+    const text = serialize();
+    try {
+      if (text === ORIGINAL) await ref.delete();
+      else await ref.set({ base: DATA.base, text: text, updatedAt: new Date().toISOString() });
+      lastSaved = text;
+      const t = new Date();
+      setStatus("Saved " + String(t.getHours()).padStart(2, "0") + ":" + String(t.getMinutes()).padStart(2, "0"), "saved");
+    } catch (e) {
+      setStatus(e && e.code === "invalid_argument" ? "You can't edit this page" : "Not saved. Check your connection", "error");
+    } finally {
+      writing = false;
+      if (dirty) save();
+    }
+  }
+
+  const resetArea = document.getElementById("resetArea");
+  function showReset() {
+    resetArea.textContent = "";
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "ghost"; b.id = "reset"; b.textContent = "Discard my edits";
+    b.addEventListener("click", () => {
+      resetArea.textContent = "";
+      const q = document.createElement("span"); q.textContent = "Discard every edit on this page?";
+      const yes = document.createElement("button"); yes.type = "button"; yes.textContent = "Discard";
+      const no = document.createElement("button"); no.type = "button"; no.className = "ghost"; no.textContent = "Keep";
+      yes.addEventListener("click", () => { editingId = null; load(ORIGINAL); render(); scheduleSave(); showReset(); });
+      no.addEventListener("click", showReset);
+      resetArea.append(q, yes, no);
+    });
+    resetArea.appendChild(b);
+  }
+  showReset();
+
+  load(ORIGINAL);
+  render();
+
+  (async function connect() {
+    try { db = window.claude && window.claude.use ? await window.claude.use("db") : null; } catch (e) { db = null; }
+    if (!db) { setStatus("Saving is off in this view", "error"); return; }
+    ref = db.doc("edits/" + DATA.base);  // one doc per reply, so edits to an older reply survive a republish
+    let first = true;
+    const slow = setTimeout(() => { if (first) setStatus("Still connecting…"); }, 10000);
+    ref.onSnapshot((snap) => {
+      if (snap.metadata.hasPendingWrites) return;
+      if (!snap.metadata.fromCache) clearTimeout(slow);
+      const d = snap.exists ? snap.data() : null;
+      const remote = d && d.base === DATA.base && typeof d.text === "string" ? d.text : null;
+      if (first && !snap.metadata.fromCache) { first = false; if (statusEl.textContent.indexOf("Saving") < 0) setStatus(remote ? "Edits loaded" : "Ready", remote ? "saved" : ""); }
+      if (remote !== null && remote !== serialize() && remote !== lastSaved && editingId === null) { load(remote); render(); }
+    }, () => { clearTimeout(slow); setStatus("Can't reach saved edits", "error"); });
+  })();
+})();
+</script>
