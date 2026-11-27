@@ -3,6 +3,15 @@
 Bump `version` in `.claude-plugin/plugin.json` with every release; Claude Code
 only refreshes an installed plugin when the version changes.
 
+## 0.7.1 - 2026-11-27
+
+- `/feedback` can read phone edits again: they're saved to a temp folder, since
+  Claude's file tools won't write into `.claude/`.
+- With phone mode on, the diff no longer shows the page-publish step as a
+  removed message.
+- `/review phone on` / `off` show this conversation's page link instead of
+  saying it has none.
+
 ## 0.7.0 - 2026-11-27
 
 - Mark up replies on your phone. `/review phone` publishes this conversation's
