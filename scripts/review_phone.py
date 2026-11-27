@@ -31,6 +31,7 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import review_capture as rc  # noqa: E402
@@ -135,7 +136,7 @@ def auto_reason(review_dir, session):
         html, phone = render(review_dir, session)
     except ValueError:
         return None
-    return ("claude-review phone mode: put your reply on the phone page. "
+    return (f"{rc.PHONE_REASON} put your reply on the phone page. "
             + publish_steps(html, phone, session)
             + " Then end your turn with only the page link, no other text.")
 
@@ -153,8 +154,10 @@ def cmd_record(review_dir, session, url):
     return 0
 
 
-def pull_dir(tdir):
-    return os.path.join(tdir, ".phone-pull")
+def pull_dir(session):
+    """Where Claude saves the page's edits before `pull`. Outside the project:
+    Claude's file tools won't write into .claude/."""
+    return os.path.join(tempfile.gettempdir(), "claude-review-phone", session)
 
 
 def cmd_check(review_dir, session):
@@ -163,7 +166,7 @@ def cmd_check(review_dir, session):
     if not url:
         print("No phone page for this conversation.")
         return 0
-    d = pull_dir(tdir)
+    d = pull_dir(session)
     shutil.rmtree(d, ignore_errors=True)
     print(f"Phone page: {url}")
     print(f'Read its saved edits with the ArtifactData tool: action "list", url {url}, '
@@ -245,12 +248,12 @@ def cmd_pull(review_dir, session, d):
     return 0
 
 
-def cmd_toggle(review_dir, on):
+def cmd_toggle(review_dir, on, session):
     with rc.locked(review_dir):
         state = rc.load_state(review_dir)
         state["phone"] = on
         rc.save_state(review_dir, state)
-    return describe(review_dir, None)
+    return describe(review_dir, session)
 
 
 def describe(review_dir, session):
@@ -285,7 +288,7 @@ def main(argv):
     action, session, url, d = parse(argv)
     review_dir = rc.get_review_dir()
     if action in ("on", "off"):
-        return cmd_toggle(review_dir, action == "on")
+        return cmd_toggle(review_dir, action == "on", session)
     if action == "status":
         return describe(review_dir, session)
     if not session:

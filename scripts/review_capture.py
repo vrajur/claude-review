@@ -158,6 +158,17 @@ def prompt_text(e):
     return "" if text.startswith("<") else text  # other system wrappers
 
 
+PHONE_REASON = "claude-review phone mode:"
+
+
+def is_phone_followup(e):
+    """The Stop hook's request to publish the phone page, which the transcript
+    keeps as a hidden user entry ("Stop hook feedback: ...")."""
+    if e.get("type") != "user" or not e.get("isMeta"):
+        return False
+    return PHONE_REASON in text_of((e.get("message") or {}).get("content"))
+
+
 def current_turn(entries):
     """(your prompt, [Claude's messages]) for the latest turn. A message is a run
     of text between tool calls, so a turn that talks, edits a file, then talks
@@ -168,6 +179,8 @@ def current_turn(entries):
     for e in entries[(start or -1) + 1:]:
         if e.get("isSidechain") or e.get("type") not in ("assistant", "user"):
             continue
+        if is_phone_followup(e):
+            break  # the phone-page publish this hook asked for isn't part of the reply
         content = (e.get("message") or {}).get("content")
         t = text_of(content).strip() if e.get("type") == "assistant" else ""
         if t:
