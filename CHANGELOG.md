@@ -3,6 +3,18 @@
 Bump `version` in `.claude-plugin/plugin.json` with every release; Claude Code
 only refreshes an installed plugin when the version changes.
 
+## 0.7.0 - 2026-11-27
+
+- Mark up replies on your phone. `/review phone` publishes this conversation's
+  newest reply as a private claude.ai page: tap a part to edit it or type a
+  note in place, and words you add show in green. `/feedback` reads the saved
+  edits, writes them into the reply's history file and diffs it as usual.
+- `/review phone on` publishes the page after every reply (the Stop hook asks
+  Claude for one extra step); `#nophone` / `#phone` in a prompt skip or force
+  it. `/review status` shows the setting and `/review reset` clears it.
+- `feedback.md` entries link to the conversation on claude.ai when it's a
+  Remote Control session (`REVIEW_CHAT_URL` sets the link format).
+
 ## 0.6.0 - 2026-11-16
 
 - Several conversations can run in one project. Each gets its own
