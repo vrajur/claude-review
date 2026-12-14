@@ -5,6 +5,8 @@ review_toggle.py - backs the /review command (claude-review plugin)
   review_toggle.py off | on        stop / resume capturing replies in this project
   review_toggle.py noopen | open   stop / resume opening latest.md after each reply
   review_toggle.py reset           forget the switches, phone mode included (fall back to REVIEW_* env vars)
+  review_toggle.py release         let go of files this conversation's interrupted /feedback
+                                   left held, so the next reply can archive and replace them
   review_toggle.py view            open this conversation's newest reply now
   review_toggle.py clear           delete history/ and the per-conversation folders in sessions/
   review_toggle.py [status]        print the current settings
@@ -62,12 +64,17 @@ def describe(review_dir, session=None):
     source = lambda key: "set by /review" if key in state else "default from settings"
     name = rc.thread_name(review_dir, session) if session else None
     here = f" This conversation: sessions/{name}/latest.md." if name else ""
-    phone = "ON" if state.get("phone") else "OFF"
+    phone = "ON" if session and rc.phone_on(review_dir, session) else "OFF"
+    pending = state.get("pending", {}).get(session, []) if session else []
+    held = ""
+    if pending:
+        names = ", ".join(os.path.relpath(p["path"], review_dir).replace(os.sep, "/") for p in pending)
+        held = f" Held until /feedback answers it (or /review release): {names}."
     return (
         f"Review capture: {'ON' if enabled else 'OFF'} ({source('enabled')}); "
         f"auto-open: {'ON' if want_open else 'OFF'} ({source('open')}); "
-        f"phone page after each reply: {phone}. "
-        f"Folder: {review_dir}.{here}"
+        f"phone page after each reply in this conversation: {phone}. "
+        f"Folder: {review_dir}.{here}{held}"
     )
 
 
@@ -119,6 +126,12 @@ def main(argv):
     if action == "clear":
         print(clear(review_dir))
         return 0
+    if action == "release":
+        with rc.locked(review_dir):
+            n = rc.release(review_dir, session)
+        print(f"Released {n} held file(s); the next reply archives and replaces them as usual."
+              if n else "Nothing held for this conversation.")
+        return 0
     if action == "status":
         pass
     elif action == "reset":
@@ -126,7 +139,7 @@ def main(argv):
         with rc.locked(review_dir):
             state = load_state(review_dir)
             if os.path.exists(state_path(review_dir)):
-                for key in ("enabled", "open", "phone"):
+                for key in ("enabled", "open", "phone", "phone_sessions"):
                     state.pop(key, None)
                 save_state(review_dir, state)
     elif action in ACTIONS:
@@ -136,7 +149,7 @@ def main(argv):
             state[key] = value
             save_state(review_dir, state)
     else:
-        print(f"Unknown option '{action}'. Use: on, off, open, noopen, view, clear, reset, status.")
+        print(f"Unknown option '{action}'. Use: on, off, open, noopen, view, clear, reset, release, status.")
         return 1
     print(describe(review_dir, session))
     return 0

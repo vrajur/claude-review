@@ -3,6 +3,24 @@
 Bump `version` in `.claude-plugin/plugin.json` with every release; Claude Code
 only refreshes an installed plugin when the version changes.
 
+## Unreleased
+
+- `/feedback` ranks the files you've marked up: the one open in your editor,
+  this conversation's `latest.md`, the shared `latest.md`, then your phone
+  edits. If more than one has edits, Claude summarizes each, recommends one and
+  asks which to use.
+- `/feedback` asks before using a `latest.md` that holds another conversation's
+  reply or an older one than this conversation's newest (`/review` and
+  `/feedback` replies don't count as newer).
+- A file is marked sent only when the `/feedback` reply finishes. If it's
+  interrupted, the Stop hook holds the file (later replies go to `history/`)
+  until a `/feedback` answers it; `/review release` lets it go. A `/feedback`
+  that answers nothing saves no reply.
+- `/feedback` reads the phone page only when phone mode is on for the
+  conversation or the page shows its newest reply.
+- `/review phone on` applies to the current conversation only. The old
+  project-wide setting is dropped: turn it on again where you want it.
+
 ## 0.7.1 - 2026-11-27
 
 - `/feedback` can read phone edits again: they're saved to a temp folder, since

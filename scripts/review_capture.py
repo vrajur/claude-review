@@ -39,7 +39,14 @@ Per-project switches - set with the /review command, stored in
   /review clear         delete the archived replies in history/
   /review status        show the current settings
   /review reset         forget the switches, back to the variables above
-  /review phone on|off  publish each reply as a phone markup page (review_phone.py)
+  /review release       let go of files an interrupted /feedback left held
+  /review phone on|off  publish each reply in this conversation as a phone
+                        markup page (review_phone.py)
+
+A file /feedback shows Claude is marked sent only when this hook runs at the end
+of that /feedback reply. Until then it's held: this hook doesn't archive or
+replace it, and saves the new reply to history/ instead. A /feedback reply that
+answered no file isn't saved at all.
 
 Per-message overrides - put one of these anywhere in your prompt:
   #noopen               don't open latest.md for this reply (still saved)
@@ -51,7 +58,8 @@ Per-message overrides - put one of these anywhere in your prompt:
                         (default https://claude.ai/code/{id})
 
 The hook prints nothing and never blocks Claude, except in phone mode: then it
-prints a block decision asking Claude to publish the page, once per reply.
+prints a block decision asking Claude to publish the page, once per reply. When
+it holds a file it prints a systemMessage saying so.
 Errors go to stderr, which shows up only in Claude Code's debug log.
 """
 
@@ -156,6 +164,30 @@ def prompt_text(e):
         args = COMMAND_ARGS.search(text)
         return f"{name.group(1).strip()} {args.group(1).strip() if args else ''}".strip()
     return "" if text.startswith("<") else text  # other system wrappers
+
+
+FEEDBACK_CMD = re.compile(r"/(?:[\w-]+:)?feedback\b")
+PLUGIN_CMD = re.compile(r"/(?:[\w-]+:)?(?:feedback|review)\b")
+
+
+def is_feedback(prompt):
+    return bool(FEEDBACK_CMD.match(prompt.strip()))
+
+
+def entry_time(e):
+    """When a transcript entry was written, as a timezone-aware datetime, or None."""
+    t = e.get("timestamp")
+    try:
+        return datetime.datetime.fromisoformat(t.replace("Z", "+00:00")) if t else None
+    except ValueError:
+        return None
+
+
+def turn_start(entries):
+    """When the latest prompt was sent, in seconds since the epoch, or None."""
+    last = next((e for e in reversed(entries) if is_prompt(e)), None)
+    t = entry_time(last) if last else None
+    return t.timestamp() if t else None
 
 
 PHONE_REASON = "claude-review phone mode:"
@@ -409,12 +441,86 @@ def already_sent(review_dir, path):
     return load_state(review_dir).get("sent", {}).get(sent_key(review_dir, path)) == sha(path)
 
 
-def mark_sent(review_dir, path):
+def mark_sent(review_dir, path, digest=None):
     """Remember that this version of the file has been handled, so /feedback
-    doesn't pick it again or log it twice."""
+    doesn't pick it again or log it twice. digest is the version Claude saw,
+    if the file may have changed since."""
     state = load_state(review_dir)
-    state.setdefault("sent", {})[sent_key(review_dir, path)] = sha(path)
+    state.setdefault("sent", {})[sent_key(review_dir, path)] = digest or sha(path)
     save_state(review_dir, state)
+
+
+# A file /feedback has shown Claude is "pending" until that reply finishes:
+# only then is it marked sent. Until then the Stop hook holds it - doesn't
+# archive or replace it - so notes Claude never got to answer aren't lost.
+# .state.json: "pending": {session: [{"path", "sha", "at"}]}
+
+def norm(path):
+    return os.path.normcase(os.path.abspath(path))
+
+
+def add_pending(review_dir, session, path):
+    state = load_state(review_dir)
+    pending = state.setdefault("pending", {})
+    items = [p for p in pending.get(session, []) if norm(p["path"]) != norm(path)]
+    items.append({"path": os.path.abspath(path), "sha": sha(path), "at": time.time()})
+    pending[session] = items
+    save_state(review_dir, state)
+
+
+def held(review_dir):
+    """Normalized paths of files a /feedback showed Claude but didn't finish answering."""
+    return {norm(p["path"]) for items in load_state(review_dir).get("pending", {}).values()
+            for p in items if isinstance(p, dict) and p.get("path")}
+
+
+def release(review_dir, session=None):
+    """Stop holding this conversation's files (all conversations' if session is
+    None). Returns how many were released."""
+    state = load_state(review_dir)
+    pending = state.get("pending", {})
+    if session:
+        n = len(pending.pop(session, []))
+    else:
+        n = sum(len(v) for v in pending.values())
+        pending = {}
+    if pending:
+        state["pending"] = pending
+    else:
+        state.pop("pending", None)
+    save_state(review_dir, state)
+    return n
+
+
+def finish_feedback(review_dir, session, since):
+    """At the end of a /feedback reply: mark the files it answered as sent, and
+    log a history file's marks to feedback.md (a latest.md is logged when it's
+    archived). Files shown before `since` (an earlier, interrupted /feedback)
+    stay held. Returns how many files the reply answered."""
+    state = load_state(review_dir)
+    pending = state.get("pending", {})
+    items = pending.get(session, [])
+    done = [p for p in items if since is None or p.get("at", 0) >= since]
+    if not done:
+        return 0
+    rest = [p for p in items if p not in done]
+    if rest:
+        pending[session] = rest
+    else:
+        pending.pop(session, None)
+    if not pending:
+        state.pop("pending", None)
+    save_state(review_dir, state)
+    for p in done:
+        path = p["path"]
+        if not os.path.exists(path):
+            continue
+        if os.path.basename(path) == "latest.md":
+            mark_sent(review_dir, path, p.get("sha"))
+        else:
+            import review_diff  # noqa: E402 - imports this module
+            review_diff.log_history(review_dir, path, p.get("sha"))
+    return len(done)
 
 
 def write_text(path, text):
@@ -592,13 +698,22 @@ def main():
     entries = read_transcript(data.get("transcript_path"))
     prompt, messages = current_turn(entries)
     words = prompt.lower().split()
-    phone = bool(load_state(review_dir).get("phone", False))
+    session_id = data.get("session_id") or "?"
+    phone = phone_on(review_dir, session_id)
     if "#nophone" in words:
         phone = False
     elif "#phone" in words:
         phone = True
     if phone and data.get("stop_hook_active"):
         return  # the phone-page publish this hook asked for; the reply is already saved
+
+    if is_feedback(prompt):
+        with locked(review_dir):
+            answered = finish_feedback(review_dir, session_id, turn_start(entries))
+        if not answered:
+            # This /feedback answered no file: nothing was found, or you said
+            # not to go ahead. Save nothing, so the files you marked up stay put.
+            return
 
     # The transcript may not have the final message written yet when the hook fires.
     final = (data.get("last_assistant_message") or "").strip()
@@ -608,58 +723,85 @@ def main():
     if not reply or len(reply) < env_int("REVIEW_MIN_CHARS", 0):
         return
 
-    session_id = data.get("session_id") or "?"
     with locked(review_dir):
-        target = capture(review_dir, session_id, prompt, messages)
+        target, kept = capture(review_dir, session_id, prompt, messages)
 
     if "#noopen" in words:
         want_open = False
     elif "#open" in words:
         want_open = True
-    argv = open_command(target) if want_open else None
+    argv = open_command(target) if want_open and target else None
     if argv:
         subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-    if phone:
+    out = {}
+    if kept:
+        out["systemMessage"] = (
+            "claude-review: kept " + " and ".join(kept) + " as you marked it up: a /feedback "
+            "showed it to Claude but didn't finish answering. This reply went to history/. "
+            "Run /feedback to answer it, or /review release to let it go.")
+    own_held = any(k.startswith("sessions/") for k in kept)
+    if phone and not own_held:
         import review_phone  # noqa: E402 - only needed in phone mode
         with locked(review_dir):
             reason = review_phone.auto_reason(review_dir, session_id)
         if reason:
             # Ask Claude for one more step: publishing the page. The hook runs
             # again after it with stop_hook_active set, and returns early above.
-            print(json.dumps({"decision": "block", "reason": reason}))
+            out.update({"decision": "block", "reason": reason})
+    if out:
+        print(json.dumps(out))
+
+
+def phone_on(review_dir, session_id):
+    """Whether /review phone on is set for this conversation."""
+    return bool(load_state(review_dir).get("phone_sessions", {}).get(session_id))
 
 
 def capture(review_dir, session_id, prompt, messages):
-    """Save the reply; return the latest.md to open."""
+    """Save the reply. Returns (the latest.md to open, or None if both are held;
+    the held files that were left alone, relative to review_dir)."""
     history_dir = os.path.join(review_dir, "history")
     os.makedirs(history_dir, exist_ok=True)
     now = datetime.datetime.now()
     stamp = now.strftime("%Y%m%d-%H%M%S")
     own = os.path.join(thread_dir(review_dir, session_id, prompt, messages[0], now), "latest.md")
     latest = os.path.join(review_dir, "latest.md")
+    holds = held(review_dir)
+    rel = lambda p: os.path.relpath(p, review_dir).replace(os.sep, "/")
+    kept = []
 
+    # A file a /feedback showed Claude without finishing its answer is left as is.
+    write_own = norm(own) not in holds
+    if not write_own:
+        kept.append(rel(own))
     # If you annotated the previous reply, keep that version instead of losing it.
-    if is_annotated(own):
+    elif is_annotated(own):
         archive(review_dir, own, stamp)
     # The shared latest.md may hold another conversation's reply. If you've marked
     # it up and not sent it yet, leave it for that conversation's /feedback.
     write_latest = True
-    if is_annotated(latest):
+    if norm(latest) in holds:
+        write_latest = False
+        kept.append(rel(latest))
+    elif is_annotated(latest):
         if owner_of(latest) in (session_id, None) or already_sent(review_dir, latest):
             archive(review_dir, latest, stamp)
         else:
             write_latest = False
 
     doc = render(prompt, messages, session_id, stamp, now)
-    for path in (own, latest) if write_latest else (own,):
-        write_text(path, doc)
-        write_text(orig_of(path), doc)
+    for path, write in ((own, write_own), (latest, write_latest)):
+        if write:
+            write_text(path, doc)
+            write_text(orig_of(path), doc)
 
-    if env_flag("REVIEW_KEEP_HISTORY", 1):
+    # With both latest.md files held, history/ is the only place the reply goes.
+    if env_flag("REVIEW_KEEP_HISTORY", 1) or not (write_own or write_latest):
         name = unique(history_dir, history_name(stamp, prompt, messages[0]))
         write_text(os.path.join(history_dir, name), doc)
-    return latest if write_latest else own
+    target = latest if write_latest else own if write_own else None
+    return target, kept
 
 
 if __name__ == "__main__":

@@ -21,6 +21,30 @@ When the next reply replaces `latest.md`, your annotated copy is archived in
 to `.claude/review/feedback.md`, so you can look back over everything in one
 place.
 
+## Which file `/feedback` reads
+
+Without a file named, `/feedback` looks at these, in order, and uses the ones
+you've edited and not sent yet:
+
+1. the file open in your editor
+2. this conversation's `sessions/<name>/latest.md`
+3. the shared `latest.md`, unless it holds another conversation's reply
+4. your phone edits, if phone mode is on for this conversation or its page
+   shows the newest reply
+
+If only one has edits, it's used. If several do, Claude lists them, with the
+reply each one holds, how much you changed and your first marks, recommends
+one, and asks which to use. It also asks before using a `latest.md` that
+doesn't hold this conversation's newest reply (`/review` and `/feedback`
+replies don't count). If none has edits, the most recently edited file in
+`history/` is used, this conversation's first.
+
+A file counts as sent only when Claude's `/feedback` reply finishes. If you
+stop the reply partway, the file is held: later replies go to `history/` and
+leave it as it is, until a `/feedback` answers it or `/review release` lets it
+go. A `/feedback` that answers nothing (nothing found, or you said not to go
+ahead) saves no reply, so it can't replace a file you've marked up.
+
 ## Several conversations at once
 
 Each conversation also keeps its newest reply in its own folder, named after
@@ -39,9 +63,8 @@ folders until you run `/feedback` in the conversation it belongs to.
 Every reply is also saved in `history/`, named after the time and the first
 few words of your prompt, e.g. `20261116-101204-can-we-start-by-brainstorming.md`.
 To respond to an older reply, find it (in VS Code: Ctrl+P, then `hist brainstorm`),
-mark it up in place, and run `/feedback`. There's nothing to copy:
-`/feedback` uses the file you have open, then `latest.md` if you changed it, then
-the most recently edited history file (this conversation's first). You can also name the file:
+mark it up in place, and run `/feedback`. There's nothing to copy: `/feedback`
+uses the file you have open (see above). You can also name the file:
 `/feedback brainstorm`, `/feedback 101204` or a full path.
 
 `/feedback` rebuilds the untouched original from the session transcript, so it
@@ -69,10 +92,12 @@ made on an older one. If you also marked up the same reply on your computer,
 the phone edits go to a separate `history/<name>-phone.md` instead of
 overwriting yours.
 
-`/review phone on` publishes the page after every reply, so there's nothing to
-type. That costs one short extra step per reply, in which Claude publishes the
-page and answers with its link. `/review phone off` stops it; `#nophone` or
-`#phone` in a prompt skips or forces it for that reply.
+`/review phone on` publishes the page after every reply in this conversation,
+so there's nothing to type. Other conversations aren't affected. That costs one
+short extra step per reply, in which Claude publishes the page and answers with
+its link. `/review phone off` stops it; `#nophone` or `#phone` in a prompt skips
+or forces it for that reply. `/feedback` reads the page only while phone mode is
+on for the conversation or the page shows its newest reply.
 
 `feedback.md` entries, and the phone page, link back to the conversation when
 it's a Remote Control session. Set `REVIEW_CHAT_URL` if that link's format
@@ -125,8 +150,9 @@ Optional, in the `env` block of `~/.claude/settings.json`:
 | `/review clear` | delete the archived replies in `history/` and the `sessions/` folders |
 | `/review status` | show the current settings, where they come from, and this conversation's folder |
 | `/review reset` | forget the switches, back to the `REVIEW_*` variables |
+| `/review release` | let go of files an interrupted `/feedback` left held |
 | `/review phone` | put this conversation's newest reply on a page to mark up on your phone |
-| `/review phone on` / `/review phone off` | publish that page after every reply, or stop |
+| `/review phone on` / `/review phone off` | publish that page after every reply in this conversation, or stop |
 
 Per message: put `#noopen` in your prompt to skip opening for that reply, or
 `#open` to force it. These win over everything else.

@@ -12,12 +12,15 @@ tools, so these commands print instructions for Claude to follow.
                                            sessions/<name>/phone.html and say how to publish it
   review_phone.py record --session <id> --url <url>
                                            remember the published page's link
-  review_phone.py check --session <id>     for /feedback: whether this conversation
-                                           has a page, and where to save its edits
+  review_phone.py check --session <id>     for /feedback: whether there are phone edits
+                                           to read (phone mode on for this conversation,
+                                           or its page shows the newest reply), and where
+                                           to save them
   review_phone.py pull --session <id> --dir <dir>
                                            write saved edits (ArtifactData JSON
                                            files under <dir>) into history/
-  review_phone.py on | off                 publish automatically after every reply
+  review_phone.py on | off --session <id>  publish automatically after every reply
+                                           in this conversation
   review_phone.py [status] --session <id>  show the page link and the auto setting
 
 sessions/<name>/phone.json keeps the page link and, for each reply the page
@@ -68,8 +71,8 @@ def save_phone(tdir, d):
     rc.write_text(phone_file(tdir), json.dumps(d, indent=2) + "\n")
 
 
-def auto_on(review_dir):
-    return bool(rc.load_state(review_dir).get("phone", False))
+def auto_on(review_dir, session):
+    return rc.phone_on(review_dir, session)
 
 
 def render(review_dir, session):
@@ -162,9 +165,18 @@ def pull_dir(session):
 
 def cmd_check(review_dir, session):
     tdir = thread_path(review_dir, session)
-    url = load_phone(tdir).get("url") if tdir else None
+    phone = load_phone(tdir) if tdir else {}
+    url = phone.get("url")
     if not url:
         print("No phone page for this conversation.")
+        return 0
+    # Only worth reading if the page is in use: phone mode is on here, or the
+    # page still shows this conversation's newest reply.
+    orig = os.path.join(tdir, ".latest.orig.md")
+    current = os.path.exists(orig) and phone.get("current") == base_of(rc.read_text(orig))
+    if not (auto_on(review_dir, session) or current):
+        print("No phone edits to check: phone mode is off for this conversation and "
+              "its page doesn't show the newest reply.")
         return 0
     d = pull_dir(session)
     shutil.rmtree(d, ignore_errors=True)
@@ -212,12 +224,18 @@ def cmd_pull(review_dir, session, d):
     with rc.locked(review_dir):
         phone = load_phone(tdir)
         pages, pulled = phone.get("pages", {}), phone.setdefault("pulled", {})
+        files = phone.setdefault("files", {})
         written, notes = [], []
         for doc in read_docs(d):
             base, text = doc["base"], doc["text"]
             digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
             if pulled.get(base) == digest:
-                continue  # already sent with an earlier /feedback
+                # Pulled before. Offer it again until a /feedback has answered it.
+                f = files.get(base)
+                if (f and os.path.exists(f) and not rc.already_sent(review_dir, f)
+                        and rc.read_text(f).replace("\r\n", "\n") == text):
+                    written.append(f)
+                continue
             page = pages.get(base)
             target = target_for(review_dir, tdir, page) if page else None
             if not target:
@@ -234,6 +252,7 @@ def cmd_pull(review_dir, session, d):
             if not os.path.exists(target) or rc.read_text(target).replace("\r\n", "\n") != text:
                 rc.write_text(target, text)
             pulled[base] = digest
+            files[base] = target
             written.append(target)
         save_phone(tdir, phone)
     shutil.rmtree(d, ignore_errors=True)
@@ -251,7 +270,14 @@ def cmd_pull(review_dir, session, d):
 def cmd_toggle(review_dir, on, session):
     with rc.locked(review_dir):
         state = rc.load_state(review_dir)
-        state["phone"] = on
+        state.pop("phone", None)  # the project-wide switch before 0.8.0
+        sessions = state.setdefault("phone_sessions", {})
+        if on:
+            sessions[session] = True
+        else:
+            sessions.pop(session, None)
+        if not sessions:
+            state.pop("phone_sessions")
         rc.save_state(review_dir, state)
     return describe(review_dir, session)
 
@@ -259,9 +285,9 @@ def cmd_toggle(review_dir, on, session):
 def describe(review_dir, session):
     tdir = thread_path(review_dir, session)
     url = load_phone(tdir).get("url") if tdir else None
-    auto = "ON" if auto_on(review_dir) else "OFF"
+    auto = "ON" if auto_on(review_dir, session) else "OFF"
     page = f"this conversation's page: {url}" if url else "no page for this conversation yet (/review phone makes one)"
-    print(f"Phone auto-publish: {auto}; {page}.")
+    print(f"Phone auto-publish for this conversation: {auto}; {page}.")
     return 0
 
 
@@ -287,13 +313,13 @@ def main(argv):
         pass
     action, session, url, d = parse(argv)
     review_dir = rc.get_review_dir()
+    if not session:
+        print("This needs the conversation's session id (--session).")
+        return 1
     if action in ("on", "off"):
         return cmd_toggle(review_dir, action == "on", session)
     if action == "status":
         return describe(review_dir, session)
-    if not session:
-        print("This needs the conversation's session id (--session).")
-        return 1
     if action == "publish":
         with rc.locked(review_dir):
             return cmd_publish(review_dir, session)

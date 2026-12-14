@@ -7,13 +7,13 @@ argument-hint: "[file | stamp | words from a history filename]"
 
 I've marked up one of your earlier replies. Respond to my annotations.
 
-0. If I didn't name a file, check for edits I made on my phone first. Run this with the Bash tool from the project root, replacing `<skill base directory>` as below:
+0. If I didn't name a file, check whether there are phone edits to read. Run this with the Bash tool from the project root, replacing `<skill base directory>` as below:
 
    ```
    python3 "<skill base directory>/../../scripts/review_phone.py" check --session "${CLAUDE_SESSION_ID}"
    ```
 
-   If it says there's no phone page, go on to step 1. Otherwise do what it says: read the page's saved edits with the ArtifactData tool, then run the `pull` command it gives you. If `pull` prints a `FILE:` line, use that path as the file to diff in step 1 (in place of `$ARGUMENTS`), and mention any other lines it printed.
+   It only asks you to read the page when phone mode is on for this conversation or the page shows its newest reply. If it says there's no page or no phone edits to check, go on to step 1. Otherwise do what it says: list the page's `edits` collection (with the ArtifactData tool, or the artifacts server's `db_list` tool using the page's slug, saving each document as `<out_dir>/edits/<id>.json`), then run the `pull` command it gives you. If the collection doesn't exist or is empty, there are no phone edits: skip `pull`. If `pull` prints a `FILE:` line, pass that path to step 1 as `--phone "<path>"`, and mention any other lines it printed.
 
 1. Find what I changed. Run this with the Bash tool from the project root, replacing `<skill base directory>` with the base directory shown above for this skill:
 
@@ -23,9 +23,11 @@ I've marked up one of your earlier replies. Respond to my annotations.
 
    If I didn't name a file but my message shows I have a file from the review folder open in the IDE (`latest.md`, or anything in `sessions/` or `history/`), add `--open "<that path>"`, so the script tries that file first.
 
+   If the script prints `ASK:`, more than one file has edits I haven't sent, or the file may not hold the reply I meant. Don't respond to any of them yet. Ask me which to use with the AskUserQuestion tool: one option per file it listed, labelled with a few words of its reply's prompt, its description being the script's line about it (and any `Check:` line), and the recommended one first, marked "(Recommended)". Then run the script again with the chosen file's full path as the argument. If I choose none, say that nothing was sent and stop: my files stay as they are.
+
    If the script finds nothing but lists marked-up files from other conversations, tell me which ones and stop. Don't respond to them unless I name one.
 
-   The script picks the file, finds the untouched original, and prints the file's path, where the original came from, and a diff. Every difference is feedback from me, whether or not it uses the markup below. Read the annotated file too, for context. If the file isn't `latest.md`, start your reply with one line naming it.
+   The script picks the file, finds the untouched original, and prints the file's path, where the original came from, and a diff. Every difference is feedback from me, whether or not it uses the markup below. Read the annotated file too, for context. If the file isn't `latest.md`, start your reply with one line naming it. The file counts as sent only once your reply finishes; if you're stopped partway, it stays as it is for the next `/feedback`.
 
    If the script says the original isn't available, check whether the reply is still in this conversation and compare against that. Otherwise work from the markup and the `# Feedback` notes, and tell me that plain rewrites may have been missed.
 2. Interpret the markup:
