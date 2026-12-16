@@ -40,6 +40,8 @@ Per-project switches - set with the /review command, stored in
   /review status        show the current settings
   /review reset         forget the switches, back to the variables above
   /review release       let go of files an interrupted /feedback left held
+  /review incognito [on|off]
+                        save nothing from this conversation until turned off
   /review phone on|off  publish each reply in this conversation as a phone
                         markup page (review_phone.py)
 
@@ -52,6 +54,7 @@ Per-message overrides - put one of these anywhere in your prompt:
   #noopen               don't open latest.md for this reply (still saved)
   #open                 open latest.md for this reply even if opening is off
   #nophone / #phone     skip / force the phone page for this reply
+  #incognito            save nothing from this reply
 
   REVIEW_CHAT_URL       link format for the conversation in feedback.md and on
                         the phone page; {id} is the Remote Control session id
@@ -715,6 +718,12 @@ def main():
             # not to go ahead. Save nothing, so the files you marked up stay put.
             return
 
+    # Incognito: save nothing for this conversation (/review incognito) or this
+    # reply (#incognito). Checked after the /feedback step above, so a file a
+    # /feedback answered is still marked sent rather than left held.
+    if "#incognito" in words or incognito_on(review_dir, session_id):
+        return
+
     # The transcript may not have the final message written yet when the hook fires.
     final = (data.get("last_assistant_message") or "").strip()
     if final and not (messages and messages[-1].endswith(final)):
@@ -751,6 +760,11 @@ def main():
             out.update({"decision": "block", "reason": reason})
     if out:
         print(json.dumps(out))
+
+
+def incognito_on(review_dir, session_id):
+    """Whether /review incognito is on for this conversation."""
+    return bool(load_state(review_dir).get("incognito_sessions", {}).get(session_id))
 
 
 def phone_on(review_dir, session_id):

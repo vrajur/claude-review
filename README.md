@@ -151,11 +151,22 @@ Optional, in the `env` block of `~/.claude/settings.json`:
 | `/review status` | show the current settings, where they come from, and this conversation's folder |
 | `/review reset` | forget the switches, back to the `REVIEW_*` variables |
 | `/review release` | let go of files an interrupted `/feedback` left held |
+| `/review incognito` / `/review incognito off` | stop / resume saving this conversation's replies |
+| `/review help [question]` | explain how the plugin works, or answer a question about it |
 | `/review phone` | put this conversation's newest reply on a page to mark up on your phone |
 | `/review phone on` / `/review phone off` | publish that page after every reply in this conversation, or stop |
 
 Per message: put `#noopen` in your prompt to skip opening for that reply, or
 `#open` to force it. These win over everything else.
+
+## Incognito
+
+`/review off` stops saving replies for the whole project. To leave one
+conversation out while others go on saving, run `/review incognito` in it:
+nothing from it reaches `latest.md`, `history/`, `feedback.md` or the phone
+page until `/review incognito off`. For a single reply, put `#incognito` in
+your prompt. A `/feedback` you run while incognito still marks the file it
+answered as sent; its own reply just isn't saved.
 
 Tip: in VS Code, set `"workbench.editor.revealIfOpen": true` so reopening
 `latest.md` reuses its existing tab instead of opening a duplicate.

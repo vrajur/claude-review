@@ -18,6 +18,10 @@ only refreshes an installed plugin when the version changes.
   that answers nothing saves no reply.
 - `/feedback` reads the phone page only when phone mode is on for the
   conversation or the page shows its newest reply.
+- `/review incognito` stops saving the current conversation's replies until
+  `/review incognito off`; other conversations keep saving. `#incognito` in a
+  prompt skips just that reply.
+- `/review help [question]` explains the plugin or answers a question about it.
 - `/review phone on` applies to the current conversation only. The old
   project-wide setting is dropped: turn it on again where you want it.
 
