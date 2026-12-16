@@ -165,7 +165,7 @@ Per message: put `#noopen` in your prompt to skip opening for that reply, or
 conversation out while others go on saving, run `/review incognito` in it:
 nothing from it reaches `latest.md`, `history/`, `feedback.md` or the phone
 page until `/review incognito off`. For a single reply, put `#incognito` in
-your prompt. A `/feedback` you run while incognito still marks the file it
+your prompt. `/review help` answers are always incognito. A `/feedback` you run while incognito still marks the file it
 answered as sent; its own reply just isn't saved.
 
 Tip: in VS Code, set `"workbench.editor.revealIfOpen": true` so reopening

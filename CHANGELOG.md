@@ -22,6 +22,7 @@ only refreshes an installed plugin when the version changes.
   `/review incognito off`; other conversations keep saving. `#incognito` in a
   prompt skips just that reply.
 - `/review help [question]` explains the plugin or answers a question about it.
+  Its answers aren't saved, as if incognito.
 - `/review phone on` applies to the current conversation only. The old
   project-wide setting is dropped: turn it on again where you want it.
 

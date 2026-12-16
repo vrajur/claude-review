@@ -54,7 +54,8 @@ Per-message overrides - put one of these anywhere in your prompt:
   #noopen               don't open latest.md for this reply (still saved)
   #open                 open latest.md for this reply even if opening is off
   #nophone / #phone     skip / force the phone page for this reply
-  #incognito            save nothing from this reply
+  #incognito            save nothing from this reply (/review help answers
+                        are never saved either)
 
   REVIEW_CHAT_URL       link format for the conversation in feedback.md and on
                         the phone page; {id} is the Remote Control session id
@@ -171,6 +172,7 @@ def prompt_text(e):
 
 FEEDBACK_CMD = re.compile(r"/(?:[\w-]+:)?feedback\b")
 PLUGIN_CMD = re.compile(r"/(?:[\w-]+:)?(?:feedback|review)\b")
+HELP_CMD = re.compile(r"/(?:[\w-]+:)?review\s+help\b", re.IGNORECASE)
 
 
 def is_feedback(prompt):
@@ -718,10 +720,12 @@ def main():
             # not to go ahead. Save nothing, so the files you marked up stay put.
             return
 
-    # Incognito: save nothing for this conversation (/review incognito) or this
-    # reply (#incognito). Checked after the /feedback step above, so a file a
-    # /feedback answered is still marked sent rather than left held.
-    if "#incognito" in words or incognito_on(review_dir, session_id):
+    # Incognito: save nothing for this conversation (/review incognito), this
+    # reply (#incognito) or a /review help answer. Checked after the /feedback
+    # step above, so a file a /feedback answered is still marked sent rather
+    # than left held.
+    if ("#incognito" in words or HELP_CMD.match(prompt.strip())
+            or incognito_on(review_dir, session_id)):
         return
 
     # The transcript may not have the final message written yet when the hook fires.
