@@ -5,6 +5,10 @@ review_toggle.py - backs the /review command (claude-review plugin)
   review_toggle.py off | on        stop / resume capturing replies in this project
   review_toggle.py noopen | open   stop / resume opening latest.md after each reply
   review_toggle.py reset           forget the switches, phone mode included (fall back to REVIEW_* env vars)
+  review_toggle.py release         let go of files this conversation's interrupted /feedback
+                                   left held, so the next reply can archive and replace them
+  review_toggle.py incognito [on | off]
+                                   save nothing from this conversation (needs --session)
   review_toggle.py view            open this conversation's newest reply now
   review_toggle.py clear           delete history/ and the per-conversation folders in sessions/
   review_toggle.py [status]        print the current settings
@@ -42,8 +46,8 @@ def parse_args(argv):
         del rest[i:i + 2]
     if not session or "$" in session or "{" in session:
         session = None
-    action = (rest[0].lower() if rest else "status").lstrip("-")
-    return action, session
+    words = [w.lower().lstrip("-") for w in rest] or ["status"]
+    return words[0], session, words[1:]
 
 
 def own_latest(review_dir, session):
@@ -62,12 +66,20 @@ def describe(review_dir, session=None):
     source = lambda key: "set by /review" if key in state else "default from settings"
     name = rc.thread_name(review_dir, session) if session else None
     here = f" This conversation: sessions/{name}/latest.md." if name else ""
-    phone = "ON" if state.get("phone") else "OFF"
+    phone = "ON" if session and rc.phone_on(review_dir, session) else "OFF"
+    incognito = ""
+    if session and rc.incognito_on(review_dir, session):
+        incognito = " This conversation is INCOGNITO: its replies aren't saved (/review incognito off resumes)."
+    pending = state.get("pending", {}).get(session, []) if session else []
+    held = ""
+    if pending:
+        names = ", ".join(os.path.relpath(p["path"], review_dir).replace(os.sep, "/") for p in pending)
+        held = f" Held until /feedback answers it (or /review release): {names}."
     return (
         f"Review capture: {'ON' if enabled else 'OFF'} ({source('enabled')}); "
         f"auto-open: {'ON' if want_open else 'OFF'} ({source('open')}); "
-        f"phone page after each reply: {phone}. "
-        f"Folder: {review_dir}.{here}"
+        f"phone page after each reply in this conversation: {phone}. "
+        f"Folder: {review_dir}.{here}{incognito}{held}"
     )
 
 
@@ -110,14 +122,47 @@ def clear(review_dir):
     )
 
 
+def set_incognito(review_dir, session, on):
+    with rc.locked(review_dir):
+        state = load_state(review_dir)
+        sessions = state.setdefault("incognito_sessions", {})
+        if on:
+            sessions[session] = True
+        else:
+            sessions.pop(session, None)
+        if not sessions:
+            state.pop("incognito_sessions")
+        save_state(review_dir, state)
+    if on:
+        return ("Incognito ON for this conversation: its replies aren't saved and /feedback "
+                "won't see them. Other conversations are unaffected. /review incognito off resumes.")
+    return "Incognito OFF: this conversation's replies are saved again, starting with the next one."
+
+
 def main(argv):
-    action, session = parse_args(argv)
+    action, session, args = parse_args(argv)
     review_dir = get_review_dir()
     if action == "view":
         print(view(review_dir, session))
         return 0
     if action == "clear":
         print(clear(review_dir))
+        return 0
+    if action == "incognito":
+        mode = args[0] if args else "on"
+        if mode not in ("on", "off"):
+            print("Use: /review incognito [on | off].")
+            return 1
+        if not session:
+            print("Incognito needs the conversation's session id (--session).")
+            return 1
+        print(set_incognito(review_dir, session, mode == "on"))
+        return 0
+    if action == "release":
+        with rc.locked(review_dir):
+            n = rc.release(review_dir, session)
+        print(f"Released {n} held file(s); the next reply archives and replaces them as usual."
+              if n else "Nothing held for this conversation.")
         return 0
     if action == "status":
         pass
@@ -126,7 +171,7 @@ def main(argv):
         with rc.locked(review_dir):
             state = load_state(review_dir)
             if os.path.exists(state_path(review_dir)):
-                for key in ("enabled", "open", "phone"):
+                for key in ("enabled", "open", "phone", "phone_sessions", "incognito_sessions"):
                     state.pop(key, None)
                 save_state(review_dir, state)
     elif action in ACTIONS:
@@ -136,7 +181,8 @@ def main(argv):
             state[key] = value
             save_state(review_dir, state)
     else:
-        print(f"Unknown option '{action}'. Use: on, off, open, noopen, view, clear, reset, status.")
+        print(f"Unknown option '{action}'. Use: on, off, open, noopen, view, clear, reset, release, "
+              f"incognito [on|off], status, phone [on|off|status], help.")
         return 1
     print(describe(review_dir, session))
     return 0
