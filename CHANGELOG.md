@@ -3,7 +3,7 @@
 Bump `version` in `.claude-plugin/plugin.json` with every release; Claude Code
 only refreshes an installed plugin when the version changes.
 
-## Unreleased
+## 0.8.0 - 2026-12-16
 
 - `/feedback` ranks the files you've marked up: the one open in your editor,
   this conversation's `latest.md`, the shared `latest.md`, then your phone
