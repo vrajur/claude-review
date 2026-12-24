@@ -124,10 +124,12 @@ is already ignored or you track files in it.
 Plugins installed on your computer don't carry over to Claude Code cloud
 sessions (the ones you start from the Claude app or claude.ai/code). Use either:
 
-- **Your claude.ai account.** Add the plugin at claude.ai/customize/plugins, or
-  ask Claude Code to save this folder to your account. Save it again after each
-  release.
-- **The cloud environment's setup script:**
+- **Your claude.ai account.** At claude.ai/customize/plugins, choose Add > Add
+  marketplace, enter this repo as `<owner>/<repo>`, and add the plugin from it.
+  Turn on **Sync automatically** for the marketplace to get new versions, or
+  select **Check for updates** there.
+- **The cloud environment's setup script** (its result is cached for about two
+  days, so new versions arrive later):
 
   ```
   claude plugin marketplace add <owner>/<repo>
