@@ -63,9 +63,12 @@ Per-message overrides - put one of these anywhere in your prompt:
                         (default https://claude.ai/code/{id})
 
 Project threads on claude.ai run Claude outside the container, so there's no
-transcript here to read and this hook can't see the reply. There, in phone mode,
-the hook asks Claude to save the reply itself (review_phone.py save), which also
-keeps an untouched copy in history/.orig/, since no transcript can rebuild it.
+transcript here to read and the Stop hook can't see the reply. There, two more
+hooks run this script: UserPromptSubmit notes your prompt and PostToolUse each
+message Claude posts, in <REVIEW_DIR>/.turns/<session>.json, and the Stop hook
+saves the reply from those. If those hooks don't run, then in phone mode the
+Stop hook asks Claude to save the reply itself (review_phone.py save). Either way
+the plugin keeps an untouched copy in history/.orig/, since no transcript can rebuild it.
 
 The hook prints nothing and never blocks Claude, except in phone mode: then it
 prints a block decision asking Claude to publish the page, once per reply. When
@@ -77,6 +80,7 @@ import contextlib
 import datetime
 import glob
 import hashlib
+import html
 import json
 import os
 import re
@@ -101,6 +105,9 @@ PROMPT_PREVIEW = 5
 IDE_CONTEXT = re.compile(r"<(ide_\w+)>.*?</\1>", re.DOTALL)
 
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+# Your message in a project thread arrives inside a <wake> with other context.
+WAKE_MESSAGE = re.compile(r'<message\b(?=[^>]*\btrigger="true")(?=[^>]*\bfrom="human")[^>]*>(.*?)</message>',
+                          re.DOTALL)
 COMMAND_NAME = re.compile(r"<command-name>(.*?)</command-name>", re.DOTALL)
 COMMAND_ARGS = re.compile(r"<command-args>(.*?)</command-args>", re.DOTALL)
 STAMP_LINE = re.compile(r"^<!-- session .*? \| (\d{8}-\d{6}) -->$", re.MULTILINE)
@@ -169,6 +176,9 @@ def prompt_text(e):
     """Your prompt as you typed it. Slash commands are stored as
     <command-name>/x</command-name><command-args>...</command-args>."""
     text = IDE_CONTEXT.sub("", text_of((e.get("message") or {}).get("content"))).strip()
+    if text.startswith("<wake"):
+        sent = WAKE_MESSAGE.search(text)
+        return html.unescape(sent.group(1)).strip() if sent else ""
     name = COMMAND_NAME.search(text)
     if name:
         args = COMMAND_ARGS.search(text)
@@ -439,9 +449,10 @@ def slug(prompt):
 
 def history_name(stamp, prompt, reply=""):
     """<stamp>-<slug>.md. A slash command like /feedback says little on its own,
-    so the first words of the reply follow it: feedback-your-notes-are-all."""
+    so the first words of the reply follow it: feedback-your-notes-are-all. With no
+    prompt (an event woke Claude), it's the reply's words alone."""
     s = slug(prompt)
-    if prompt.strip().startswith("/") and reply:
+    if (not s or prompt.strip().startswith("/")) and reply:
         s = "-".join(p for p in (s, slug(reply)) if p)[:SLUG_CHARS].strip("-")
     return f"{stamp}-{s}.md" if s else f"{stamp}.md"
 
@@ -775,11 +786,18 @@ def main():
     if not enabled:
         return
     session_id = data.get("session_id") or "?"
+    event = data.get("hook_event_name", "Stop")
     if not data.get("transcript_path"):
-        reason = after_unseen_turn(review_dir, session_id)
-        if reason and not data.get("stop_hook_active"):
+        if event != "Stop":
+            with locked(review_dir):
+                note_event(review_dir, session_id, event, data)
+            return
+        reason = after_thread_turn(review_dir, session_id, bool(data.get("stop_hook_active")))
+        if reason:
             print(json.dumps({"decision": "block", "reason": reason}))
         return
+    if event != "Stop":
+        return  # the Stop hook reads it all from the transcript
     entries = read_transcript(data.get("transcript_path"))
     prompt, messages = current_turn(entries)
     words = prompt.lower().split()
@@ -845,23 +863,103 @@ def main():
         print(json.dumps(out))
 
 
-def after_unseen_turn(review_dir, session_id):
-    """The end of a turn in a project thread, where the reply can't be seen.
-    Returns what to ask Claude if phone mode is on and it hasn't saved its reply."""
+def turn_file(review_dir, session_id):
+    return os.path.join(review_dir, ".turns", re.sub(r"[^\w-]", "_", session_id) + ".json")
+
+
+def load_turn(review_dir, session_id):
+    """The turn in progress in a project thread: {"prompt", "posts": [{"text",
+    "progress"}]}, both optional."""
+    try:
+        turn = json.loads(read_text(turn_file(review_dir, session_id)))
+        return turn if isinstance(turn, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_turn(review_dir, session_id, turn):
+    path = turn_file(review_dir, session_id)
+    if not turn:
+        with contextlib.suppress(OSError):
+            os.remove(path)
+        return
+    if not os.path.isdir(os.path.dirname(path)):
+        os.makedirs(os.path.dirname(path))
+        git_exclude(review_dir)
+    write_text(path, json.dumps(turn) + "\n")
+
+
+def note_event(review_dir, session_id, event, data):
+    """A hook other than Stop, in a project thread."""
+    tool = data.get("tool_name") or ""
+    state = load_state(review_dir)
+    # Trial: which hooks run there, with the time each last did.
+    state.setdefault("hook_events", {})[f"{event} {tool}".strip()] = f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S}"
+    turn = load_turn(review_dir, session_id)
+    hidden = incognito_on(review_dir, session_id)
+    if event == "UserPromptSubmit":
+        prompt = prompt_text({"message": {"content": data.get("prompt") or ""}})
+        # Posts already noted stay: you can write while Claude is still working.
+        turn["prompt"] = prompt if not hidden or PLUGIN_CMD.match(prompt) else ""
+        set_saved(state, session_id, False)
+    elif event == "PostToolUse" and tool.endswith("__post_message"):
+        state["sees_posts"] = True
+        args = data.get("tool_input") or {}
+        text = str(args.get("text") or "").strip()
+        if text and not hidden:
+            turn.setdefault("posts", []).append({"text": text, "progress": args.get("update_type") == "progress"})
+    save_state(review_dir, state)
+    save_turn(review_dir, session_id, turn)
+
+
+def set_saved(state, session_id, saved):
+    """Note that a thread's reply is saved, so the next Stop leaves it alone.
+    Returns whether it was before."""
+    sessions = set(state.get("saved_replies", []))
+    was = session_id in sessions
+    (sessions.add if saved else sessions.discard)(session_id)
+    state["saved_replies"] = sorted(sessions)
+    return was
+
+
+def after_thread_turn(review_dir, session_id, again):
+    """The end of a turn in a project thread. Saves the reply from the messages
+    the other hooks noted. Returns what to ask Claude to do for the phone page,
+    or None. again: a Stop hook already made Claude go on once this turn."""
     with locked(review_dir):
-        # Nothing says whether this was the /feedback turn, so count any file
-        # a /feedback showed Claude as answered.
-        finish_feedback(review_dir, session_id, None)
+        turn = load_turn(review_dir, session_id)
+        save_turn(review_dir, session_id, {})
+        # Without a prompt, nothing says whether this was the /feedback turn, so
+        # count any file a /feedback showed Claude as answered.
+        answered = finish_feedback(review_dir, session_id, None)
         state = load_state(review_dir)
-        saved = state.get("saved_replies", [])
-        if session_id in saved:
-            state["saved_replies"] = [s for s in saved if s != session_id]
+        if set_saved(state, session_id, False):
             save_state(review_dir, state)
+            return None  # Claude saved it, or this was the page update asked for below
+        prompt = turn.get("prompt", "")
+        words = prompt.lower().split()
+        phone = (phone_on(review_dir, session_id) or "#phone" in words) and "#nophone" not in words
+        if ("#incognito" in words or HELP_CMD.match(prompt) or incognito_on(review_dir, session_id)
+                or (is_feedback(prompt) and not answered)):
             return None
-    if not phone_on(review_dir, session_id) or incognito_on(review_dir, session_id):
-        return None
-    import review_phone  # noqa: E402 - only needed in phone mode
-    return review_phone.unseen_reason(session_id)
+        import review_phone  # noqa: E402 - imports this module
+        posts = turn.get("posts", [])
+        if not posts:
+            # Nothing was posted, or the hook that notes posts doesn't run here.
+            if again or not phone or state.get("sees_posts"):
+                return None
+            return review_phone.unseen_reason(session_id)
+        # Progress updates aren't part of the reply, unless they're all there is.
+        messages = [p["text"] for p in posts if not p.get("progress")] or [p["text"] for p in posts]
+        if len(format_reply(messages)) < env_int("REVIEW_MIN_CHARS", 0):
+            return None
+        capture(review_dir, session_id, prompt, messages, keep_orig=True)
+        reason = review_phone.auto_reason(review_dir, session_id, review_phone.POSTED_END) if phone else None
+        if reason:
+            state = load_state(review_dir)
+            set_saved(state, session_id, True)
+            save_state(review_dir, state)
+        return reason
 
 
 def incognito_on(review_dir, session_id):
