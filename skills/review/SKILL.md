@@ -13,7 +13,7 @@ If the first word of `$ARGUMENTS` is `phone`, run this with the Bash tool from t
 python3 "<skill base directory>/../../scripts/review_phone.py" <rest> --session "${CLAUDE_SESSION_ID}"
 ```
 
-Do what its output says (publishing a page goes through the Artifact tool, and the script names the file, the options and the command to run afterwards), then reply in one short line with the page link or the script's status line, and nothing else.
+Do what its output says (publishing a page goes through the Artifact tool, or the claude-artifacts server's tools if you don't have it; they may need loading with ToolSearch first. The script names the file, the options and the command to run afterwards), then reply in one short line with the page link or the script's status line, and nothing else.
 
 Otherwise run this:
 

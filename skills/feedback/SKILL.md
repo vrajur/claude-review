@@ -13,7 +13,7 @@ I've marked up one of your earlier replies. Respond to my annotations.
    python3 "<skill base directory>/../../scripts/review_phone.py" check --session "${CLAUDE_SESSION_ID}"
    ```
 
-   It only asks you to read the page when phone mode is on for this conversation or the page shows its newest reply. If it says there's no page or no phone edits to check, go on to step 1. Otherwise do what it says: list the page's `edits` collection (with the ArtifactData tool, or the artifacts server's `db_list` tool using the page's slug, saving each document as `<out_dir>/edits/<id>.json`), then run the `pull` command it gives you. If the collection doesn't exist or is empty, there are no phone edits: skip `pull`. If `pull` prints a `FILE:` line, pass that path to step 1 as `--phone "<path>"`, and mention any other lines it printed.
+   It only asks you to read the page when phone mode is on for this conversation or the page shows its newest reply. If it says there's no page or no phone edits to check, go on to step 1. Otherwise do what it says: read the page's `edits` collection with whichever of the tools it names you have (they may need loading with ToolSearch first), then run the matching `pull` command. If the collection doesn't exist or is empty, there are no phone edits: skip `pull`. If `pull` prints a `FILE:` line, pass that path to step 1 as `--phone "<path>"`, and mention any other lines it printed.
 
 1. Find what I changed. Run this with the Bash tool from the project root, replacing `<skill base directory>` with the base directory shown above for this skill:
 

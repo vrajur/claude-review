@@ -5,8 +5,10 @@ review_phone.py - mark up replies on a phone (claude-review plugin)
 Publishes a conversation's newest reply as a private claude.ai page where you
 tap any part to edit it or type a note in place. The page saves your edits;
 /feedback reads them back, writes them into that reply's file in history/ and
-diffs it as usual. The publishing and reading go through Claude's Artifact
-tools, so these commands print instructions for Claude to follow.
+diffs it as usual. The publishing and reading go through Claude's tools: the
+built-in Artifact and ArtifactData tools, or in cloud sessions, which don't have
+those, the claude-artifacts server's. So these commands print instructions for
+Claude to follow.
 
   review_phone.py publish --session <id>   render the newest reply to
                                            sessions/<name>/phone.html and say how to publish it
@@ -19,6 +21,10 @@ tools, so these commands print instructions for Claude to follow.
   review_phone.py pull --session <id> --dir <dir>
                                            write saved edits (ArtifactData JSON
                                            files under <dir>) into history/
+  review_phone.py pull --session <id> --file <file>
+                                           the same, from the file the artifacts
+                                           server's db_list saves (one JSON
+                                           document per line)
   review_phone.py on | off --session <id>  publish automatically after every reply
                                            in this conversation
   review_phone.py [status] --session <id>  show the page link and the auto setting
@@ -112,13 +118,22 @@ def publish_steps(html, phone, session):
     url = phone.get("url")
     record = f'python3 "{SELF}" record --session "{session}" --url "<the published link>"'
     if url:
-        how = (f"Publish {html} with the Artifact tool. If this conversation hasn't published "
+        how = (f"If you have the Artifact tool: publish {html} with it. If this conversation hasn't published "
                f"that file yet, also pass url {url} (read it first if the tool asks you to). "
-               f"Leave out icon and capabilities so it keeps them.")
+               f"Leave out icon and capabilities so it keeps them.\n"
+               f"If you don't: call the claude-artifacts server's get_artifact with slug {url} "
+               f"for the page's slug and version, then its publish_files with that slug, the "
+               f'version as base_version, and files [{{"as": "index.html", "path": "{html}"}}]. '
+               f"Leave out title and icon. The page is generated, so there's no need to read "
+               f"the old one first.")
     else:
-        how = (f'Publish {html} with the Artifact tool, icon "pencil", capabilities {{"db": {{}}}} '
-               f'and description "Phone markup for this conversation\'s newest reply". '
-               f"Then run: {record}")
+        how = (f'If you have the Artifact tool: publish {html} with it, icon "pencil", capabilities {{"db": {{}}}} '
+               f'and description "Phone markup for this conversation\'s newest reply".\n'
+               f"If you don't: call the claude-artifacts server's publish_files with title "
+               f'"Reply markup", icon "pencil" and files [{{"as": "index.html", "path": "{html}"}}]. '
+               f"Then call its declare_capabilities with the slug and version that returned "
+               f'(as base_version) and capabilities {{"db": {{}}}}, so edits can be saved.\n'
+               f"Either way, then run: {record}")
     return how
 
 
@@ -141,7 +156,7 @@ def auto_reason(review_dir, session):
         return None
     return (f"{rc.PHONE_REASON} put your reply on the phone page. "
             + publish_steps(html, phone, session)
-            + " Then end your turn with only the page link, no other text.")
+            + "\nThen end your turn with only the page link, no other text.")
 
 
 def cmd_record(review_dir, session, url):
@@ -181,19 +196,32 @@ def cmd_check(review_dir, session):
     d = pull_dir(session)
     shutil.rmtree(d, ignore_errors=True)
     print(f"Phone page: {url}")
-    print(f'Read its saved edits with the ArtifactData tool: action "list", url {url}, '
-          f'collection "edits", out_dir {d}. Then run: '
-          f'python3 "{SELF}" pull --session "{session}" --dir "{d}"')
+    pull = f'python3 "{SELF}" pull --session "{session}"'
+    print(f'If you have the ArtifactData tool, read the saved edits with it: action "list", '
+          f'url {url}, collection "edits", out_dir {d}. Then run: {pull} --dir "{d}"')
+    print(f"If you don't, call the claude-artifacts server's get_artifact with slug {url} for the "
+          f'page\'s slug, then its db_list with that slug, collection "edits" and as_file true. '
+          f'Then run: {pull} --file "<the file it saved>"')
     return 0
 
 
-def read_docs(d):
+def read_docs(d, file=""):
+    """The page's saved edits, oldest first: from ArtifactData's JSON files in
+    d/edits/, or from the file db_list saves, with one document per line."""
+    raw = []
+    if file:
+        raw = [l for l in rc.read_text(file).split("\n") if l.strip()]
+    else:
+        for p in glob.glob(os.path.join(d, "edits", "*.json")):
+            try:
+                raw.append(rc.read_text(p))
+            except OSError:
+                continue
     docs = []
-    for p in glob.glob(os.path.join(d, "edits", "*.json")):
+    for text in raw:
         try:
-            with open(p, encoding="utf-8") as f:
-                body = json.load(f)
-        except (OSError, ValueError):
+            body = json.loads(text)
+        except ValueError:
             continue
         body = body.get("data", body) if isinstance(body, dict) else {}
         if isinstance(body.get("text"), str) and body.get("base"):
@@ -216,7 +244,10 @@ def target_for(review_dir, tdir, page):
     return None
 
 
-def cmd_pull(review_dir, session, d):
+def cmd_pull(review_dir, session, d, file=""):
+    if file and not os.path.isfile(file):
+        print(f"No such file: {file}. Nothing pulled.")
+        return 1
     tdir = thread_path(review_dir, session)
     if not tdir:
         print("No conversation folder; nothing pulled.")
@@ -226,7 +257,7 @@ def cmd_pull(review_dir, session, d):
         pages, pulled = phone.get("pages", {}), phone.setdefault("pulled", {})
         files = phone.setdefault("files", {})
         written, notes = [], []
-        for doc in read_docs(d):
+        for doc in read_docs(d, file):
             base, text = doc["base"], doc["text"]
             digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
             if pulled.get(base) == digest:
@@ -255,7 +286,8 @@ def cmd_pull(review_dir, session, d):
             files[base] = target
             written.append(target)
         save_phone(tdir, phone)
-    shutil.rmtree(d, ignore_errors=True)
+    if d:
+        shutil.rmtree(d, ignore_errors=True)
     for n in notes:
         print(n)
     if not written:
@@ -292,7 +324,7 @@ def describe(review_dir, session):
 
 
 def parse(argv):
-    rest, opts = list(argv), {"--session": "", "--url": "", "--dir": ""}
+    rest, opts = list(argv), {"--session": "", "--url": "", "--dir": "", "--file": ""}
     words = []
     while rest:
         a = rest.pop(0)
@@ -303,7 +335,7 @@ def parse(argv):
     s = opts["--session"]
     if not s or "$" in s or "{" in s:
         s = None
-    return (words[0] if words else "publish"), s, opts["--url"], opts["--dir"]
+    return (words[0] if words else "publish"), s, opts["--url"], opts["--dir"], opts["--file"]
 
 
 def main(argv):
@@ -311,7 +343,7 @@ def main(argv):
         sys.stdout.reconfigure(encoding="utf-8")
     except AttributeError:
         pass
-    action, session, url, d = parse(argv)
+    action, session, url, d, file = parse(argv)
     review_dir = rc.get_review_dir()
     if not session:
         print("This needs the conversation's session id (--session).")
@@ -328,7 +360,7 @@ def main(argv):
     if action == "check":
         return cmd_check(review_dir, session)
     if action == "pull":
-        return cmd_pull(review_dir, session, d)
+        return cmd_pull(review_dir, session, d, file)
     print(f"Unknown option '{action}'. Use: publish, on, off, status.")
     return 1
 

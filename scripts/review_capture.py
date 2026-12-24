@@ -58,7 +58,8 @@ Per-message overrides - put one of these anywhere in your prompt:
                         are never saved either)
 
   REVIEW_CHAT_URL       link format for the conversation in feedback.md and on
-                        the phone page; {id} is the Remote Control session id
+                        the phone page; {id} is the Remote Control or cloud
+                        session id
                         (default https://claude.ai/code/{id})
 
 The hook prints nothing and never blocks Claude, except in phone mode: then it
@@ -334,7 +335,8 @@ def transcript_path(session):
 
 def chat_url(session):
     """claude.ai link to the conversation, if it has one (Remote Control
-    sessions record a bridge session id in the transcript), else None.
+    sessions record a bridge session id in the transcript; cloud sessions have
+    theirs in CLAUDE_CODE_REMOTE_SESSION_ID), else None.
     REVIEW_CHAT_URL sets the link format; {id} is replaced by the id."""
     path = transcript_path(session)
     if not path:
@@ -351,6 +353,7 @@ def chat_url(session):
                     continue
     except OSError:
         return None
+    bridge = bridge or os.environ.get("CLAUDE_CODE_REMOTE_SESSION_ID")
     if not bridge:
         return None
     # The id is stored as cse_...; claude.ai links use the session_... form.
@@ -681,8 +684,37 @@ def load_state(review_dir):
         return {}
 
 
+def git_exclude(review_dir):
+    """Keep the review folder out of `git status` by listing it in the repo's
+    own .git/info/exclude, which is never committed. Without this, a cloud
+    session is told to commit the saved replies as untracked files. Does nothing
+    outside a repo, if the folder is already ignored, or if you track files in it."""
+    def git(*args):
+        return subprocess.run(["git", "-C", review_dir, *args], capture_output=True,
+                              text=True, encoding="utf-8", timeout=5)
+    try:
+        where = git("rev-parse", "--show-prefix", "--git-path", "info/exclude")
+        if where.returncode:
+            return
+        prefix, exclude = where.stdout.split("\n")[:2]
+        if (not prefix or git("check-ignore", "-q", "latest.md").returncode != 1
+                or git("ls-files", ".").stdout.strip()):
+            return
+        line = "/" + re.sub(r"([\\*?\[])", r"\\\1", prefix)
+        exclude = os.path.join(review_dir, exclude)
+        have = read_text(exclude) if os.path.exists(exclude) else ""
+        if line in have.splitlines():
+            return  # a .gitignore rule of yours un-ignores it
+        os.makedirs(os.path.dirname(exclude), exist_ok=True)
+        with open(exclude, "a", encoding="utf-8") as f:
+            f.write(("" if not have or have.endswith("\n") else "\n") + line + "\n")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass  # no git, or a read-only .git
+
+
 def save_state(review_dir, state):
     os.makedirs(review_dir, exist_ok=True)
+    git_exclude(review_dir)
     write_text(state_path(review_dir), json.dumps(state, indent=2) + "\n")
 
 
