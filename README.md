@@ -100,7 +100,7 @@ or forces it for that reply. `/feedback` reads the page only while phone mode is
 on for the conversation or the page shows its newest reply.
 
 `feedback.md` entries, and the phone page, link back to the conversation when
-it's a Remote Control session. Set `REVIEW_CHAT_URL` if that link's format
+it's a Remote Control or cloud session. Set `REVIEW_CHAT_URL` if that link's format
 ever changes (`{id}` stands for the session id).
 
 ## Install
@@ -114,6 +114,35 @@ the Store build).
 ```
 
 Then restart Claude Code (or open `/hooks`) so the hook loads.
+
+The review folder is kept out of git: the plugin adds it to the repo's
+`.git/info/exclude`, which is never committed. It leaves that alone if the folder
+is already ignored or you track files in it.
+
+## Cloud sessions
+
+Plugins installed on your computer don't carry over to Claude Code cloud
+sessions (the ones you start from the Claude app or claude.ai/code). Use either:
+
+- **Your claude.ai account.** At claude.ai/customize/plugins, choose Add > Add
+  marketplace, enter this repo as `<owner>/<repo>`, and add the plugin from it.
+  Turn on **Sync automatically** for the marketplace to get new versions, or
+  select **Check for updates** there.
+- **The cloud environment's setup script** (its result is cached for about two
+  days, so new versions arrive later):
+
+  ```
+  claude plugin marketplace add <owner>/<repo>
+  claude plugin install claude-review@claude-review
+  ```
+
+Then start a new session. There's no editor in a cloud session, so mark replies
+up with `/review phone`.
+
+`.claude/review/` lives in the session's container and is lost when that is
+reclaimed after a period of inactivity. Edits saved on the phone page survive,
+but `/feedback` can no longer match them to a reply, so send `/feedback` before
+leaving a session for long.
 
 ## Configure
 
@@ -135,7 +164,7 @@ Optional, in the `env` block of `~/.claude/settings.json`:
 | `REVIEW_KEEP_HISTORY` | `1` | archive every reply in `history/` |
 | `REVIEW_INCLUDE_PROMPT` | `1` | quote your prompt at the top |
 | `REVIEW_DISABLE` | `0` | `1` turns the hook off |
-| `REVIEW_CHAT_URL` | `https://claude.ai/code/{id}` | link to a Remote Control conversation, used in `feedback.md` and on the phone page |
+| `REVIEW_CHAT_URL` | `https://claude.ai/code/{id}` | link to a Remote Control or cloud conversation, used in `feedback.md` and on the phone page |
 
 ## Switch it on and off
 

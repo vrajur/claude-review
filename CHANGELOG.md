@@ -3,6 +3,16 @@
 Bump `version` in `.claude-plugin/plugin.json` with every release; Claude Code
 only refreshes an installed plugin when the version changes.
 
+## 0.9.0 - 2026-12-24
+
+- Phone mode works in Claude Code cloud sessions, which don't have the Artifact
+  tool: `/review phone` and `/feedback` can use the claude-artifacts server's
+  tools instead.
+- The review folder is added to the repo's `.git/info/exclude` (never
+  committed), so saved replies don't show up as untracked files. Skipped if
+  it's already ignored or you track files in it.
+- Links back to the conversation work in cloud sessions too.
+
 ## 0.8.0 - 2026-12-16
 
 - `/feedback` ranks the files you've marked up: the one open in your editor,
