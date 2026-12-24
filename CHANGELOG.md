@@ -3,6 +3,13 @@
 Bump `version` in `.claude-plugin/plugin.json` with every release; Claude Code
 only refreshes an installed plugin when the version changes.
 
+## 0.11.1 - 2026-12-24
+
+- The hooks tried out in 0.11.0 do run in project threads, so the parts that
+  were only for the trial are gone: the hooks on shell commands and before each
+  posted message, and the `hook_events` record. Threads that started on an older
+  version keep using the fallback.
+
 ## 0.11.0 - 2026-12-24
 
 - Trial: in project threads, hooks note your prompt and the messages Claude
