@@ -191,18 +191,14 @@ def save_steps(session):
             f'python3 "{SELF}" save --session "{session}"\nand do what it prints')
 
 
-def standing_steps(session):
-    """Phone mode in a project thread: posting a reply ends the turn, so the
-    page has to be ready before the reply is posted."""
-    return (f"From now on, whenever you're about to post a reply that ends your turn, put it on the phone page "
-            f"first: {save_steps(session)}. Then post the reply with the page's link attached, or on its last line "
-            f"if you can't attach links. Skip this for short acknowledgements, progress updates, /review replies, and when "
-            f"the user's message has #nophone or #incognito in it. Keep doing it until /review phone off.")
-
-
-def missed_reason(session):
-    return (f"{rc.PHONE_REASON} no reply was saved last turn. If you posted one that belongs on the phone page, "
-            f"there's no need to go back to it. {standing_steps(session)}")
+def unseen_reason(session):
+    """Text for the Stop hook's block decision in a project thread. If Claude
+    ended the turn without posting, it only sees this with the next message."""
+    return (f"{rc.PHONE_REASON} put the reply you just posted on the phone page: {save_steps(session)}. "
+            f"Skip this and end your turn without posting anything if you posted no finished reply this turn (only a "
+            f"progress update, a short acknowledgement or nothing), if it was a /review reply, or if the user's "
+            f"message has #nophone or #incognito in it. If a new message from the user came with this, skip it too "
+            f"and answer them.")
 
 
 def cmd_save(review_dir, session):
@@ -218,7 +214,7 @@ def cmd_save(review_dir, session):
         return 1
     if rc.incognito_on(review_dir, session):
         shutil.rmtree(d, ignore_errors=True)
-        print("Not saved: this conversation is incognito. Post your reply without a page link.")
+        print("Not saved: this conversation is incognito. End your turn without posting anything.")
         return 0
     rc.capture(review_dir, session, texts["prompt"], [texts["reply"]], keep_orig=True)
     shutil.rmtree(d, ignore_errors=True)
@@ -231,7 +227,8 @@ def cmd_save(review_dir, session):
         print(f"Nothing to publish: {e}.")
         return 1
     print(publish_steps(page_path, phone, session))
-    print("Then post your reply with the page link. If you already posted it, post just the link.")
+    print("Then, if the page is new or the user asked for it with /review phone, post its link in one short line. "
+          "Otherwise end your turn without posting anything: the page they have open now shows this reply.")
     return 0
 
 
@@ -418,10 +415,7 @@ def cmd_toggle(review_dir, on, session):
         if not sessions:
             state.pop("phone_sessions")
         rc.save_state(review_dir, state)
-    describe(review_dir, session)
-    if on and rc.no_transcript(session):
-        print(standing_steps(session))
-    return 0
+    return describe(review_dir, session)
 
 
 def describe(review_dir, session):

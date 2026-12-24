@@ -63,9 +63,9 @@ Per-message overrides - put one of these anywhere in your prompt:
                         (default https://claude.ai/code/{id})
 
 Project threads on claude.ai run Claude outside the container, so there's no
-transcript here to read and this hook can't see the reply. There, Claude saves
-its reply itself (review_phone.py save) for the phone page, which also keeps an
-untouched copy in history/.orig/, since no transcript can rebuild it.
+transcript here to read and this hook can't see the reply. There, in phone mode,
+the hook asks Claude to save the reply itself (review_phone.py save), which also
+keeps an untouched copy in history/.orig/, since no transcript can rebuild it.
 
 The hook prints nothing and never blocks Claude, except in phone mode: then it
 prints a block decision asking Claude to publish the page, once per reply. When
@@ -777,7 +777,7 @@ def main():
     session_id = data.get("session_id") or "?"
     if not data.get("transcript_path"):
         reason = after_unseen_turn(review_dir, session_id)
-        if reason:
+        if reason and not data.get("stop_hook_active"):
             print(json.dumps({"decision": "block", "reason": reason}))
         return
     entries = read_transcript(data.get("transcript_path"))
@@ -847,9 +847,7 @@ def main():
 
 def after_unseen_turn(review_dir, session_id):
     """The end of a turn in a project thread, where the reply can't be seen.
-    Returns a reminder for Claude if phone mode is on and it didn't save its
-    reply. Posting a reply there ends the turn whatever this hook says, so
-    Claude gets the reminder with your next message."""
+    Returns what to ask Claude if phone mode is on and it hasn't saved its reply."""
     with locked(review_dir):
         # Nothing says whether this was the /feedback turn, so count any file
         # a /feedback showed Claude as answered.
@@ -863,7 +861,7 @@ def after_unseen_turn(review_dir, session_id):
     if not phone_on(review_dir, session_id) or incognito_on(review_dir, session_id):
         return None
     import review_phone  # noqa: E402 - only needed in phone mode
-    return review_phone.missed_reason(session_id)
+    return review_phone.unseen_reason(session_id)
 
 
 def incognito_on(review_dir, session_id):
