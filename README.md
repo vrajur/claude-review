@@ -92,6 +92,13 @@ made on an older one. If you also marked up the same reply on your computer,
 the phone edits go to a separate `history/<name>-phone.md` instead of
 overwriting yours.
 
+The page is named after the conversation, e.g. "Reply markup · Refactor the auth
+flow", so you can tell your artifacts apart. It uses the name you set with
+`/rename`, else the generated title (in cloud sessions, the one claude.ai
+shows), else the conversation's folder name. If you rename the conversation, the
+page's name follows the next time it's published. Anyone you share the page with
+sees that name.
+
 `/review phone on` publishes the page after every reply in this conversation,
 so there's nothing to type. Other conversations aren't affected. That costs one
 short extra step per reply, in which Claude publishes the page and answers with

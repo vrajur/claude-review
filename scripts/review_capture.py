@@ -361,6 +361,30 @@ def chat_url(session):
     return os.environ.get("REVIEW_CHAT_URL", "https://claude.ai/code/{id}").replace("{id}", web_id)
 
 
+def thread_titles(session):
+    """(the name you gave the conversation, e.g. with /rename; the title Claude
+    Code generated), each None if the transcript doesn't have one."""
+    path = transcript_path(session)
+    if not path:
+        return None, None
+    titles = {}
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if '-title"' not in line:
+                    continue
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(e, dict) and e.get("type") in ("custom-title", "ai-title"):
+                    # The last one wins: each rename adds an entry.
+                    titles[e["type"]] = e.get("customTitle" if e["type"] == "custom-title" else "aiTitle")
+    except OSError:
+        pass
+    return titles.get("custom-title") or None, titles.get("ai-title") or None
+
+
 def log_entry(annotated, original, archived_name, thread=None, chat=None):
     """Markdown for feedback.md: the marks you added and your # Feedback notes.
     None if you only made plain edits (the archived copy still has those).
