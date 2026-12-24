@@ -12,6 +12,9 @@ Claude to follow.
 
   review_phone.py publish --session <id>   render the newest reply to
                                            sessions/<name>/phone.html and say how to publish it
+  review_phone.py save --session <id>      project threads, where no hook can read the
+                                           reply: save the one Claude wrote to
+                                           reply_dir, then the same as publish
   review_phone.py record --session <id> --url <url>
                                            remember the published page's link
   review_phone.py check --session <id>     for /feedback: whether there are phone edits
@@ -32,12 +35,17 @@ Claude to follow.
 sessions/<name>/phone.json keeps the page link and, for each reply the page
 has shown, the history file it belongs to (keyed by a hash of the reply), so
 edits always land on the reply they were made against.
+
+The page is named "Reply markup · <conversation title>", worked out again at
+every publish, so it follows a rename.
 """
 
 import glob
 import hashlib
+import html
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -49,6 +57,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.join(HERE, "phone_page.html")
 SELF = os.path.abspath(__file__)
 KEEP_PAGES = 50  # replies remembered in phone.json
+TITLE_PREFIX = "Reply markup · "
+TITLE_CHARS = 60  # longest conversation title used in the page's name
 
 
 def base_of(text):
@@ -81,9 +91,33 @@ def auto_on(review_dir, session):
     return rc.phone_on(review_dir, session)
 
 
+def clean_title(title):
+    """One line without control characters, shortened at a word if it's long."""
+    # Titles cut mid-emoji leave half a surrogate pair, which can't be written as UTF-8.
+    title = str(title or "").encode("utf-8", "ignore").decode("utf-8")
+    title = " ".join(re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", title).split())
+    if len(title) <= TITLE_CHARS:
+        return title
+    cut = title[:TITLE_CHARS - 1]
+    if title[len(cut)] != " " and " " in cut[TITLE_CHARS // 2:]:
+        cut = cut[:cut.rindex(" ")]
+    return cut.rstrip(" ,.;:-") + "…"
+
+
+def page_title(tdir, session):
+    """(the page's name, whether Claude should look for a better one). Uses the
+    name you gave the conversation, else the title Claude Code generated, else
+    the conversation's folder name. Cloud sessions keep their title, and any
+    rename, on claude.ai, where only Claude's tools can read it."""
+    named, generated = (clean_title(t) for t in rc.thread_titles(session))
+    title = named or generated or os.path.basename(tdir)
+    look_up = not named and bool(os.environ.get("CLAUDE_CODE_REMOTE_SESSION_ID"))
+    return TITLE_PREFIX + title, look_up
+
+
 def render(review_dir, session):
     """Write sessions/<name>/phone.html for the conversation's newest reply.
-    Returns (html path, phone.json dict) or raises ValueError."""
+    Returns (page path, phone.json dict) or raises ValueError."""
     tdir = thread_path(review_dir, session)
     orig = os.path.join(tdir, ".latest.orig.md") if tdir else None
     if not orig or not os.path.exists(orig):
@@ -98,9 +132,11 @@ def render(review_dir, session):
     data = {"base": base, "when": when, "thread": os.path.basename(tdir),
             "chat": rc.chat_url(session) or "", "text": text}
     blob = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
-    page = rc.read_text(TEMPLATE).replace("__REPLY_DATA__", blob)
-    html = os.path.join(tdir, "phone.html")
-    rc.write_text(html, page)
+    # In one pass, so a reply that mentions a placeholder is left alone.
+    fill = {"__REPLY_DATA__": blob, "__PAGE_TITLE__": html.escape(page_title(tdir, session)[0])}
+    page = re.sub("|".join(fill), lambda m: fill[m.group()], rc.read_text(TEMPLATE))
+    page_path = os.path.join(tdir, "phone.html")
+    rc.write_text(page_path, page)
 
     phone = load_phone(tdir)
     pages = phone.setdefault("pages", {})
@@ -110,40 +146,103 @@ def render(review_dir, session):
         pages.pop(next(iter(pages)))
     phone["current"] = base
     save_phone(tdir, phone)
-    return html, phone
+    return page_path, phone
 
 
-def publish_steps(html, phone, session):
+def publish_steps(page_path, phone, session):
     """What Claude does to put the page online."""
     url = phone.get("url")
+    # The Artifact tool takes the name from the page's <title>; publish_files needs it passed.
+    title, look_up = page_title(os.path.dirname(page_path), session)
+    title = json.dumps(title, ensure_ascii=False)
+    lookup = (f"for the title, call the claude-code-remote server's get_session with no arguments and use "
+              f'"{TITLE_PREFIX}<this session\'s title>", shortening the session\'s title to about '
+              f"{TITLE_CHARS} characters if it's longer. If you can't get it, "
+              + ("leave the title out, which keeps the page's current one" if url else f"use {title}")
+              + ".\n" if look_up else "")
+    call = lookup + ("Then call" if look_up else "call")
+    title = "that title" if look_up else f"title {title}"
     record = f'python3 "{SELF}" record --session "{session}" --url "<the published link>"'
     if url:
-        how = (f"If you have the Artifact tool: publish {html} with it. If this conversation hasn't published "
+        how = (f"If you have the Artifact tool: publish {page_path} with it. If this conversation hasn't published "
                f"that file yet, also pass url {url} (read it first if the tool asks you to). "
                f"Leave out icon and capabilities so it keeps them.\n"
-               f"If you don't: call the claude-artifacts server's get_artifact with slug {url} "
+               f"If you don't: {call} the claude-artifacts server's get_artifact with slug {url} "
                f"for the page's slug and version, then its publish_files with that slug, the "
-               f'version as base_version, and files [{{"as": "index.html", "path": "{html}"}}]. '
-               f"Leave out title and icon. The page is generated, so there's no need to read "
+               f'version as base_version, {title}, and files [{{"as": "index.html", "path": "{page_path}"}}]. '
+               f"Leave out icon. The page is generated, so there's no need to read "
                f"the old one first.")
     else:
-        how = (f'If you have the Artifact tool: publish {html} with it, icon "pencil", capabilities {{"db": {{}}}} '
+        how = (f'If you have the Artifact tool: publish {page_path} with it, icon "pencil", capabilities {{"db": {{}}}} '
                f'and description "Phone markup for this conversation\'s newest reply".\n'
-               f"If you don't: call the claude-artifacts server's publish_files with title "
-               f'"Reply markup", icon "pencil" and files [{{"as": "index.html", "path": "{html}"}}]. '
+               f"If you don't: {call} the claude-artifacts server's publish_files with "
+               f'{title}, icon "pencil" and files [{{"as": "index.html", "path": "{page_path}"}}]. '
                f"Then call its declare_capabilities with the slug and version that returned "
                f'(as base_version) and capabilities {{"db": {{}}}}, so edits can be saved.\n'
                f"Either way, then run: {record}")
     return how
 
 
-def cmd_publish(review_dir, session):
+def save_steps(session):
+    """How Claude saves a reply that no hook can read."""
+    d = reply_dir(session)
+    return (f"write it, word for word, to {os.path.join(d, 'reply.md')} and the user's message it answers to "
+            f"{os.path.join(d, 'prompt.md')} (skip that one if there was none), run\n"
+            f'python3 "{SELF}" save --session "{session}"\nand do what it prints')
+
+
+def unseen_reason(session):
+    """Text for the Stop hook's block decision in a project thread. If Claude
+    ended the turn without posting, it only sees this with the next message."""
+    return (f"{rc.PHONE_REASON} put the reply you just posted on the phone page: {save_steps(session)}. "
+            f"Skip this and end your turn without posting anything if you posted no finished reply this turn (only a "
+            f"progress update, a short acknowledgement or nothing), if it was a /review reply, or if the user's "
+            f"message has #nophone or #incognito in it. If a new message from the user came with this, skip it too "
+            f"and answer them.")
+
+
+def cmd_save(review_dir, session):
+    d = reply_dir(session)
+    texts = {}
+    for name in ("reply", "prompt"):
+        try:
+            texts[name] = rc.read_text(os.path.join(d, name + ".md")).strip()
+        except OSError:
+            texts[name] = ""
+    if not texts["reply"]:
+        print(f"Nothing to save: {os.path.join(d, 'reply.md')} is missing or empty.")
+        return 1
+    if rc.incognito_on(review_dir, session):
+        shutil.rmtree(d, ignore_errors=True)
+        print("Not saved: this conversation is incognito. End your turn without posting anything.")
+        return 0
+    rc.capture(review_dir, session, texts["prompt"], [texts["reply"]], keep_orig=True)
+    shutil.rmtree(d, ignore_errors=True)
+    state = rc.load_state(review_dir)
+    state["saved_replies"] = sorted({*state.get("saved_replies", []), session})
+    rc.save_state(review_dir, state)
     try:
-        html, phone = render(review_dir, session)
+        page_path, phone = render(review_dir, session)
     except ValueError as e:
         print(f"Nothing to publish: {e}.")
         return 1
-    print(publish_steps(html, phone, session))
+    print(publish_steps(page_path, phone, session))
+    print("Then, if the page is new or the user asked for it with /review phone, post its link in one short line. "
+          "Otherwise end your turn without posting anything: the page they have open now shows this reply.")
+    return 0
+
+
+def cmd_publish(review_dir, session):
+    if rc.no_transcript(session):
+        print(f"This conversation's replies can't be read from here. Take the newest reply you posted before "
+              f"this command, {save_steps(session)}.")
+        return 0
+    try:
+        page_path, phone = render(review_dir, session)
+    except ValueError as e:
+        print(f"Nothing to publish: {e}.")
+        return 1
+    print(publish_steps(page_path, phone, session))
     print("Then reply with the page link in one short line and nothing else.")
     return 0
 
@@ -151,11 +250,11 @@ def cmd_publish(review_dir, session):
 def auto_reason(review_dir, session):
     """Text for the Stop hook's block decision, or None."""
     try:
-        html, phone = render(review_dir, session)
+        page_path, phone = render(review_dir, session)
     except ValueError:
         return None
     return (f"{rc.PHONE_REASON} put your reply on the phone page. "
-            + publish_steps(html, phone, session)
+            + publish_steps(page_path, phone, session)
             + "\nThen end your turn with only the page link, no other text.")
 
 
@@ -170,6 +269,11 @@ def cmd_record(review_dir, session, url):
         save_phone(tdir, phone)
     print(f"Phone page: {url}")
     return 0
+
+
+def reply_dir(session):
+    """Where Claude writes its reply for `save`."""
+    return os.path.join(tempfile.gettempdir(), "claude-review-reply", session)
 
 
 def pull_dir(session):
@@ -355,6 +459,9 @@ def main(argv):
     if action == "publish":
         with rc.locked(review_dir):
             return cmd_publish(review_dir, session)
+    if action == "save":
+        with rc.locked(review_dir):
+            return cmd_save(review_dir, session)
     if action == "record":
         return cmd_record(review_dir, session, url)
     if action == "check":

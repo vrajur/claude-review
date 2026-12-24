@@ -106,7 +106,7 @@ def empty(directory):
             shutil.rmtree(path)
         else:
             os.remove(path)
-    return len(names)
+    return sum(not n.startswith(".") for n in names)  # history/.orig/ isn't a reply
 
 
 def clear(review_dir):

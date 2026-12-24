@@ -3,6 +3,21 @@
 Bump `version` in `.claude-plugin/plugin.json` with every release; Claude Code
 only refreshes an installed plugin when the version changes.
 
+## 0.10.0 - 2026-12-24
+
+- Phone pages are named after their conversation, "Reply markup · <title>",
+  instead of all being called "Reply markup". The title is the one you set with
+  `/rename`, else the generated one (in cloud sessions, the one claude.ai
+  shows), else the conversation's folder name. It's checked at every publish,
+  so a page picks up a rename, and older pages get their new name, the next time
+  they're published.
+- Phone mode works in claude.ai project threads, where hooks can't read Claude's
+  replies: after each reply, the Stop hook asks Claude to save it and put it on
+  the page. `/review phone` does the same for the newest reply. Only replies put
+  on the page are saved there.
+- `/feedback` and `/review` find the review folder from a repo inside the
+  project in cloud sessions.
+
 ## 0.9.0 - 2026-12-24
 
 - Phone mode works in Claude Code cloud sessions, which don't have the Artifact
