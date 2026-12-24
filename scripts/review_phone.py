@@ -57,6 +57,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.join(HERE, "phone_page.html")
 SELF = os.path.abspath(__file__)
 KEEP_PAGES = 50  # replies remembered in phone.json
+# How Claude finishes in a project thread, where every message it posts is a notification.
+POSTED_END = ("Then, if the page is new or the user asked for it with /review phone, post its link in one short "
+              "line. Otherwise end your turn without posting anything: the page they have open now shows this reply.")
 TITLE_PREFIX = "Reply markup · "
 TITLE_CHARS = 60  # longest conversation title used in the page's name
 
@@ -219,7 +222,7 @@ def cmd_save(review_dir, session):
     rc.capture(review_dir, session, texts["prompt"], [texts["reply"]], keep_orig=True)
     shutil.rmtree(d, ignore_errors=True)
     state = rc.load_state(review_dir)
-    state["saved_replies"] = sorted({*state.get("saved_replies", []), session})
+    rc.set_saved(state, session, True)
     rc.save_state(review_dir, state)
     try:
         page_path, phone = render(review_dir, session)
@@ -227,13 +230,16 @@ def cmd_save(review_dir, session):
         print(f"Nothing to publish: {e}.")
         return 1
     print(publish_steps(page_path, phone, session))
-    print("Then, if the page is new or the user asked for it with /review phone, post its link in one short line. "
-          "Otherwise end your turn without posting anything: the page they have open now shows this reply.")
+    print(POSTED_END)
     return 0
 
 
 def cmd_publish(review_dir, session):
-    if rc.no_transcript(session):
+    state = rc.load_state(review_dir)
+    if rc.no_transcript(session) and state.get("sees_posts"):
+        rc.set_saved(state, session, True)  # the link isn't a reply to save
+        rc.save_state(review_dir, state)
+    elif rc.no_transcript(session):
         print(f"This conversation's replies can't be read from here. Take the newest reply you posted before "
               f"this command, {save_steps(session)}.")
         return 0
@@ -247,7 +253,7 @@ def cmd_publish(review_dir, session):
     return 0
 
 
-def auto_reason(review_dir, session):
+def auto_reason(review_dir, session, end="Then end your turn with only the page link, no other text."):
     """Text for the Stop hook's block decision, or None."""
     try:
         page_path, phone = render(review_dir, session)
@@ -255,7 +261,7 @@ def auto_reason(review_dir, session):
         return None
     return (f"{rc.PHONE_REASON} put your reply on the phone page. "
             + publish_steps(page_path, phone, session)
-            + "\nThen end your turn with only the page link, no other text.")
+            + "\n" + end)
 
 
 def cmd_record(review_dir, session, url):

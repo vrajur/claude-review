@@ -3,6 +3,13 @@
 Bump `version` in `.claude-plugin/plugin.json` with every release; Claude Code
 only refreshes an installed plugin when the version changes.
 
+## 0.11.0 - 2026-12-24
+
+- Trial: in project threads, hooks note your prompt and the messages Claude
+  posts, so replies are saved there without Claude writing them out again. If
+  those hooks don't run in threads, phone mode works as in 0.10.0. The project's
+  `.state.json` lists the hooks that ran, under `hook_events`.
+
 ## 0.10.0 - 2026-12-24
 
 - Phone pages are named after their conversation, "Reply markup · <title>",
