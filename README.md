@@ -147,11 +147,12 @@ Then start a new session. There's no editor in a cloud session, so mark replies
 up with `/review phone`.
 
 In a claude.ai project thread, the plugin's hook can't read Claude's replies, so
-it saves the messages Claude posts instead (without its progress updates). Where
-that doesn't work, only replies put on the phone page are saved: with
-`/review phone on`, the hook asks Claude to put each finished reply there right
-after posting it, and Claude has to write it out a second time, which uses more
-tokens. `/review phone` does that once, for the newest reply.
+it saves the messages Claude posts instead (without its progress updates). In a
+thread that started before version 0.11.0, only replies put on the phone page
+are saved: with `/review phone on`, the hook asks Claude to put each finished
+reply there right after posting it, and Claude has to write it out a second
+time, which uses more tokens. `/review phone` does that once, for the newest
+reply.
 
 `.claude/review/` lives in the session's container and is lost when that is
 reclaimed after a period of inactivity. Edits saved on the phone page survive,

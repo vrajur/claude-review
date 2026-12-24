@@ -893,8 +893,7 @@ def note_event(review_dir, session_id, event, data):
     """A hook other than Stop, in a project thread."""
     tool = data.get("tool_name") or ""
     state = load_state(review_dir)
-    # Trial: which hooks run there, with the time each last did.
-    state.setdefault("hook_events", {})[f"{event} {tool}".strip()] = f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S}"
+    state.pop("hook_events", None)  # 0.11.0's trial record
     turn = load_turn(review_dir, session_id)
     hidden = incognito_on(review_dir, session_id)
     if event == "UserPromptSubmit":
