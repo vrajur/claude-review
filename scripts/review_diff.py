@@ -35,7 +35,8 @@ Where the original comes from:
   history/<name>-annotated   history/<name>.md
   history/<name>.md          rebuilt from the session transcript (Claude Code
                              deletes transcripts after cleanupPeriodDays, 30 by
-                             default; after that only your markup can be found)
+                             default; after that only your markup can be found),
+                             or history/.orig/ if it never had a transcript
 
 For a history file, your marks and # Feedback notes are added to feedback.md,
 the same as the Stop hook does when it archives an annotated latest.md.
@@ -364,7 +365,13 @@ def original_of(review_dir, path):
         plain = os.path.join(os.path.dirname(path), name[: -len("-annotated.md")] + ".md")
         if os.path.exists(plain):
             return rc.read_text(plain), f"history/{os.path.basename(plain)}"
-    text, why = rebuild(rc.read_text(path))
+    annotated = rc.read_text(path)
+    stamp, session = rc.STAMP_LINE.search(annotated), rc.session_of(annotated)
+    if stamp and session:
+        copy = rc.orig_copy(review_dir, session, stamp.group(1))
+        if os.path.exists(copy):
+            return rc.read_text(copy), "the copy kept in history/.orig/"
+    text, why = rebuild(annotated)
     return (text, "rebuilt from the session transcript") if text else (None, why)
 
 

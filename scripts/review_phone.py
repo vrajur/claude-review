@@ -12,6 +12,9 @@ Claude to follow.
 
   review_phone.py publish --session <id>   render the newest reply to
                                            sessions/<name>/phone.html and say how to publish it
+  review_phone.py save --session <id>      project threads, where no hook can read the
+                                           reply: save the one Claude wrote to
+                                           reply_dir, then the same as publish
   review_phone.py record --session <id> --url <url>
                                            remember the published page's link
   review_phone.py check --session <id>     for /feedback: whether there are phone edits
@@ -180,7 +183,63 @@ def publish_steps(page_path, phone, session):
     return how
 
 
+def save_steps(session):
+    """How Claude saves a reply that no hook can read."""
+    d = reply_dir(session)
+    return (f"write it, word for word, to {os.path.join(d, 'reply.md')} and the user's message it answers to "
+            f"{os.path.join(d, 'prompt.md')} (skip that one if there was none), run\n"
+            f'python3 "{SELF}" save --session "{session}"\nand do what it prints')
+
+
+def standing_steps(session):
+    """Phone mode in a project thread: posting a reply ends the turn, so the
+    page has to be ready before the reply is posted."""
+    return (f"From now on, whenever you're about to post a reply that ends your turn, put it on the phone page "
+            f"first: {save_steps(session)}. Then post the reply with the page's link attached, or on its last line "
+            f"if you can't attach links. Skip this for short acknowledgements, progress updates, /review replies, and when "
+            f"the user's message has #nophone or #incognito in it. Keep doing it until /review phone off.")
+
+
+def missed_reason(session):
+    return (f"{rc.PHONE_REASON} no reply was saved last turn. If you posted one that belongs on the phone page, "
+            f"there's no need to go back to it. {standing_steps(session)}")
+
+
+def cmd_save(review_dir, session):
+    d = reply_dir(session)
+    texts = {}
+    for name in ("reply", "prompt"):
+        try:
+            texts[name] = rc.read_text(os.path.join(d, name + ".md")).strip()
+        except OSError:
+            texts[name] = ""
+    if not texts["reply"]:
+        print(f"Nothing to save: {os.path.join(d, 'reply.md')} is missing or empty.")
+        return 1
+    if rc.incognito_on(review_dir, session):
+        shutil.rmtree(d, ignore_errors=True)
+        print("Not saved: this conversation is incognito. Post your reply without a page link.")
+        return 0
+    rc.capture(review_dir, session, texts["prompt"], [texts["reply"]], keep_orig=True)
+    shutil.rmtree(d, ignore_errors=True)
+    state = rc.load_state(review_dir)
+    state["saved_replies"] = sorted({*state.get("saved_replies", []), session})
+    rc.save_state(review_dir, state)
+    try:
+        page_path, phone = render(review_dir, session)
+    except ValueError as e:
+        print(f"Nothing to publish: {e}.")
+        return 1
+    print(publish_steps(page_path, phone, session))
+    print("Then post your reply with the page link. If you already posted it, post just the link.")
+    return 0
+
+
 def cmd_publish(review_dir, session):
+    if rc.no_transcript(session):
+        print(f"This conversation's replies can't be read from here. Take the newest reply you posted before "
+              f"this command, {save_steps(session)}.")
+        return 0
     try:
         page_path, phone = render(review_dir, session)
     except ValueError as e:
@@ -213,6 +272,11 @@ def cmd_record(review_dir, session, url):
         save_phone(tdir, phone)
     print(f"Phone page: {url}")
     return 0
+
+
+def reply_dir(session):
+    """Where Claude writes its reply for `save`."""
+    return os.path.join(tempfile.gettempdir(), "claude-review-reply", session)
 
 
 def pull_dir(session):
@@ -354,7 +418,10 @@ def cmd_toggle(review_dir, on, session):
         if not sessions:
             state.pop("phone_sessions")
         rc.save_state(review_dir, state)
-    return describe(review_dir, session)
+    describe(review_dir, session)
+    if on and rc.no_transcript(session):
+        print(standing_steps(session))
+    return 0
 
 
 def describe(review_dir, session):
@@ -398,6 +465,9 @@ def main(argv):
     if action == "publish":
         with rc.locked(review_dir):
             return cmd_publish(review_dir, session)
+    if action == "save":
+        with rc.locked(review_dir):
+            return cmd_save(review_dir, session)
     if action == "record":
         return cmd_record(review_dir, session, url)
     if action == "check":

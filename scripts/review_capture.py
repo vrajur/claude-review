@@ -62,6 +62,11 @@ Per-message overrides - put one of these anywhere in your prompt:
                         session id
                         (default https://claude.ai/code/{id})
 
+Project threads on claude.ai run Claude outside the container, so there's no
+transcript here to read and this hook can't see the reply. There, Claude saves
+its reply itself (review_phone.py save) for the phone page, which also keeps an
+untouched copy in history/.orig/, since no transcript can rebuild it.
+
 The hook prints nothing and never blocks Claude, except in phone mode: then it
 prints a block decision asking Claude to publish the page, once per reply. When
 it holds a file it prints a systemMessage saying so.
@@ -333,17 +338,22 @@ def transcript_path(session):
     return found[0] if found else None
 
 
+def no_transcript(session):
+    """Whether this is a project thread: a cloud session with no transcript here."""
+    return os.environ.get("CLAUDE_CODE_REMOTE") == "true" and not transcript_path(session)
+
+
 def chat_url(session):
     """claude.ai link to the conversation, if it has one (Remote Control
     sessions record a bridge session id in the transcript; cloud sessions have
     theirs in CLAUDE_CODE_REMOTE_SESSION_ID), else None.
     REVIEW_CHAT_URL sets the link format; {id} is replaced by the id."""
     path = transcript_path(session)
-    if not path:
+    if not path and not no_transcript(session):
         return None
     bridge = None
     try:
-        with open(path, encoding="utf-8", errors="replace") as f:
+        with open(path or os.devnull, encoding="utf-8", errors="replace") as f:
             for line in f:
                 if '"bridge-session"' not in line:
                     continue
@@ -690,6 +700,14 @@ def get_review_dir(cwd=None):
     project = os.environ.get("CLAUDE_PROJECT_DIR") or cwd or os.getcwd()
     review_dir = os.environ.get("REVIEW_DIR", os.path.join(".claude", "review"))
     if not os.path.isabs(review_dir):
+        if not os.environ.get("CLAUDE_PROJECT_DIR") and os.environ.get("CLAUDE_CODE_REMOTE") == "true":
+            # Commands Claude runs aren't told the project, and in a cloud
+            # session often start in a repo inside it: look upwards for the folder.
+            d = os.path.abspath(project)
+            while not os.path.exists(state_path(os.path.join(d, review_dir))) and os.path.dirname(d) != d:
+                d = os.path.dirname(d)
+            if os.path.exists(state_path(os.path.join(d, review_dir))):
+                project = d
         review_dir = os.path.join(project, review_dir)
     return os.path.normpath(review_dir)
 
@@ -756,10 +774,15 @@ def main():
     enabled, want_open = settings(review_dir)
     if not enabled:
         return
+    session_id = data.get("session_id") or "?"
+    if not data.get("transcript_path"):
+        reason = after_unseen_turn(review_dir, session_id)
+        if reason:
+            print(json.dumps({"decision": "block", "reason": reason}))
+        return
     entries = read_transcript(data.get("transcript_path"))
     prompt, messages = current_turn(entries)
     words = prompt.lower().split()
-    session_id = data.get("session_id") or "?"
     phone = phone_on(review_dir, session_id)
     if "#nophone" in words:
         phone = False
@@ -822,6 +845,27 @@ def main():
         print(json.dumps(out))
 
 
+def after_unseen_turn(review_dir, session_id):
+    """The end of a turn in a project thread, where the reply can't be seen.
+    Returns a reminder for Claude if phone mode is on and it didn't save its
+    reply. Posting a reply there ends the turn whatever this hook says, so
+    Claude gets the reminder with your next message."""
+    with locked(review_dir):
+        # Nothing says whether this was the /feedback turn, so count any file
+        # a /feedback showed Claude as answered.
+        finish_feedback(review_dir, session_id, None)
+        state = load_state(review_dir)
+        saved = state.get("saved_replies", [])
+        if session_id in saved:
+            state["saved_replies"] = [s for s in saved if s != session_id]
+            save_state(review_dir, state)
+            return None
+    if not phone_on(review_dir, session_id) or incognito_on(review_dir, session_id):
+        return None
+    import review_phone  # noqa: E402 - only needed in phone mode
+    return review_phone.missed_reason(session_id)
+
+
 def incognito_on(review_dir, session_id):
     """Whether /review incognito is on for this conversation."""
     return bool(load_state(review_dir).get("incognito_sessions", {}).get(session_id))
@@ -832,9 +876,16 @@ def phone_on(review_dir, session_id):
     return bool(load_state(review_dir).get("phone_sessions", {}).get(session_id))
 
 
-def capture(review_dir, session_id, prompt, messages):
+def orig_copy(review_dir, session_id, stamp):
+    """Untouched copy of a reply that has no transcript to rebuild it from."""
+    return os.path.join(review_dir, "history", ".orig",
+                        f"{stamp}-{re.sub(r'[^A-Za-z0-9_-]', '_', session_id)[:8]}.md")
+
+
+def capture(review_dir, session_id, prompt, messages, keep_orig=False):
     """Save the reply. Returns (the latest.md to open, or None if both are held;
-    the held files that were left alone, relative to review_dir)."""
+    the held files that were left alone, relative to review_dir). keep_orig
+    also keeps an untouched copy, for a conversation without a transcript."""
     history_dir = os.path.join(review_dir, "history")
     os.makedirs(history_dir, exist_ok=True)
     now = datetime.datetime.now()
@@ -874,6 +925,10 @@ def capture(review_dir, session_id, prompt, messages):
     if env_flag("REVIEW_KEEP_HISTORY", 1) or not (write_own or write_latest):
         name = unique(history_dir, history_name(stamp, prompt, messages[0]))
         write_text(os.path.join(history_dir, name), doc)
+        if keep_orig:
+            copy = orig_copy(review_dir, session_id, stamp)
+            os.makedirs(os.path.dirname(copy), exist_ok=True)
+            write_text(copy, doc)
     target = latest if write_latest else own if write_own else None
     return target, kept
 
